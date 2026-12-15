@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Data Format Converter</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Data Format Converter</h1>
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="convert" role="tab">Convert</button>
+      <button class="tab" data-tab="hexeditor" role="tab">Hex editor</button>
+      <button class="tab" data-tab="tlv" role="tab">TLV</button>
+      <button class="tab" data-tab="json" role="tab">JSON</button>
+      <button class="tab" data-tab="download" role="tab">Download</button>
+    </nav>
+  </header>
+
+  <main>
+    <!-- Shared status line -->
+    <div id="status" class="status" role="status" aria-live="polite"></div>
+
+    <!-- Convert -->
+    <section id="tab-convert" class="panel active">
+      <div class="row">
+        <label>Input format
+          <select id="inFormat">
+            <option value="auto">Auto-detect</option>
+            <option value="hex">Hex</option>
+            <option value="binary">Binary</option>
+            <option value="base64">Base64</option>
+            <option value="json">JSON</option>
+            <option value="text">Text (UTF-8)</option>
+          </select>
+        </label>
+        <label class="file-btn">Load file<input type="file" id="fileInput" hidden></label>
+        <button id="convertBtn" class="primary">Convert</button>
+        <button id="clearBtn">Clear</button>
+        <span id="detected" class="muted"></span>
+      </div>
+      <textarea id="input" spellcheck="false" placeholder="Paste hex, binary, Base64, JSON, TLV hex or text here..."></textarea>
+
+      <div class="outputs">
+        <div class="out">
+          <div class="out-head"><h3>Hex</h3>
+            <label class="muted"><input type="checkbox" id="hexSpaced" checked> spaced</label>
+            <button class="copy" data-copy="outHex">Copy</button></div>
+          <textarea id="outHex" readonly spellcheck="false"></textarea>
+        </div>
+        <div class="out">
+          <div class="out-head"><h3>Base64</h3>
+            <label class="muted"><input type="checkbox" id="b64Url"> URL-safe</label>
+            <button class="copy" data-copy="outB64">Copy</button></div>
+          <textarea id="outB64" readonly spellcheck="false"></textarea>
+        </div>
+        <div class="out">
+          <div class="out-head"><h3>Binary</h3><button class="copy" data-copy="outBin">Copy</button></div>
+          <textarea id="outBin" readonly spellcheck="false"></textarea>
+        </div>
+        <div class="out">
+          <div class="out-head"><h3>Text (UTF-8)</h3><button class="copy" data-copy="outText">Copy</button></div>
+          <textarea id="outText" readonly spellcheck="false"></textarea>
+        </div>
+        <div class="out wide">
+          <div class="out-head"><h3>JSON</h3><button class="copy" data-copy="outJson">Copy</button></div>
+          <textarea id="outJson" readonly spellcheck="false"></textarea>
+        </div>
+      </div>
+      <p class="muted" id="byteCount"></p>
+    </section>
+
+    <!-- Hex editor -->
+    <section id="tab-hexeditor" class="panel">
+      <div class="row">
+        <button id="heFromInput">Load from Convert input</button>
+        <button id="heToInput">Send to Convert</button>
+        <button id="heInsert">Insert byte</button>
+        <button id="heDelete">Delete byte</button>
+        <button id="heAppend">Append 00</button>
+        <label>Go to offset <input id="heGoto" class="small" placeholder="0x0"></label>
+        <span id="heInfo" class="muted"></span>
+      </div>
+      <p class="muted">Click a byte in the hex or ASCII column and type to overwrite. Arrow keys move, Delete removes, Insert adds a byte.</p>
+      <div id="hexEditor" class="hex-editor" tabindex="0"></div>
+    </section>
+
+    <!-- TLV -->
+    <section id="tab-tlv" class="panel">
+      <div class="split">
+        <div>
+          <h3>Decode (hex / Base64 input)</h3>
+          <div class="row">
+            <select id="tlvInFormat">
+              <option value="auto">Auto-detect</option>
+              <option value="hex">Hex</option>
+              <option value="base64">Base64</option>
+              <option value="binary">Binary</option>
+            </select>
+            <label class="muted"><input type="checkbox" id="tlvSkipPad" checked> skip 00/FF padding</label>
+            <button id="tlvDecodeBtn" class="primary">Decode</button>
+            <button id="tlvFromInput">Use Convert input</button>
+          </div>
+          <textarea id="tlvInput" spellcheck="false" placeholder="6F1A840E315041592E5359532E4444463031A5088801025F2D02656E"></textarea>
+          <div id="tlvTree" class="tlv-tree"></div>
+        </div>
+        <div>
+          <h3>Encode (JSON structure)</h3>
+          <div class="row">
+            <button id="tlvEncodeBtn" class="primary">Encode</button>
+            <button id="tlvToJson">Decoded tree to JSON</button>
+          </div>
+          <textarea id="tlvJson" spellcheck="false" placeholder='[{"tag":"6F","children":[{"tag":"84","value":"A0000000031010"},{"tag":"50","text":"VISA"}]}]'></textarea>
+          <p class="muted">Each node has <code>tag</code> (hex) and one of <code>value</code> (hex), <code>text</code> (UTF-8) or <code>children</code> (array).</p>
+          <div class="out-head"><h3>Encoded hex</h3><button class="copy" data-copy="tlvEncoded">Copy</button></div>
+          <textarea id="tlvEncoded" readonly spellcheck="false"></textarea>
+        </div>
+      </div>
+    </section>
+
+    <!-- JSON -->
+    <section id="tab-json" class="panel">
+      <div class="row">
+        <label>Indent
+          <select id="jsonIndent">
+            <option value="2">2 spaces</option>
+            <option value="4">4 spaces</option>
+            <option value="tab">Tab</option>
+          </select>
+        </label>
+        <button id="jsonFormat" class="primary">Format</button>
+        <button id="jsonMinify">Minify</button>
+        <button id="jsonValidate">Validate</button>
+        <button class="copy" data-copy="jsonText">Copy</button>
+      </div>
+      <textarea id="jsonText" class="tall" spellcheck="false" placeholder='{"paste":"JSON here"}'></textarea>
+    </section>
+
+    <!-- Download -->
+    <section id="tab-download" class="panel">
+      <p>Download the current bytes (from the Convert tab or hex editor) as <code>application/octet-stream</code>.</p>
+      <form id="dlForm" method="post" action="api/download" target="_blank">
+        <input type="hidden" name="data" id="dlData">
+        <input type="hidden" name="encoding" value="base64">
+        <div class="row">
+          <label>Filename <input name="filename" id="dlName" value="data.bin"></label>
+          <label>Content-Disposition
+            <select name="disposition" id="dlDisp">
+              <option value="attachment">attachment (save file)</option>
+              <option value="inline">inline (open in browser)</option>
+            </select>
+          </label>
+          <button type="submit" class="primary">Download</button>
+        </div>
+      </form>
+      <p class="muted" id="dlInfo"></p>
+      <details>
+        <summary>API usage</summary>
+<pre>curl -X POST "http://localhost:8080/api/download?filename=out.bin&amp;disposition=attachment" \
+     --data-binary @file.bin -H "Content-Type: application/octet-stream" -OJ
+
+curl -X POST http://localhost:8080/api/download \
+     -H "Content-Type: application/json" \
+     -d '{"data":"48656C6C6F","encoding":"hex","filename":"hello.txt","disposition":"inline"}'</pre>
+      </details>
+    </section>
+  </main>
+
+  <script src="lib/codec.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
