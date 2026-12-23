@@ -30,6 +30,22 @@ Environment variables:
 | `HOST`           | `0.0.0.0`  | Interface to bind                    |
 | `MAX_BODY_BYTES` | `10485760` | Largest accepted download body (10 MiB) |
 
+## Run with Docker
+
+The `Dockerfile` is multi-stage: the first stage runs the test suite on `node:22-alpine`, and the second copies only the app into a distroless Node.js 22 image that runs as a non-root user and has no shell or package manager. The image includes a health check on `/healthz`.
+
+```sh
+docker build -t data-format-converter .
+docker run --rm -p 8080:8080 data-format-converter
+# open http://localhost:8080
+```
+
+Use a different port, or raise the download size limit:
+
+```sh
+docker run --rm -p 3000:3000 -e PORT=3000 -e MAX_BODY_BYTES=52428800 data-format-converter
+```
+
 ## API
 
 ### `POST /api/download`
@@ -95,6 +111,7 @@ public/index.html    UI
 public/app.js        UI logic
 public/lib/codec.js  Conversion, TLV and JSON functions (shared by browser and server)
 public/style.css     Styles (light and dark)
+Dockerfile           Multi-stage build (test, then distroless runtime)
 test/                node:test unit and API tests
 ```
 
