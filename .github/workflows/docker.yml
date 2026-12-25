@@ -230,5 +230,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$TAG" --title "$TAG" --notes-file release-notes.md --verify-tag \
-            dataformatconverter-sbom.spdx.json
+          # The release may already exist if it was drafted in the GitHub UI, which also creates the tag.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --notes-file release-notes.md
+            gh release upload "$TAG" dataformatconverter-sbom.spdx.json --clobber
+          else
+            gh release create "$TAG" --title "$TAG" --notes-file release-notes.md --verify-tag \
+              dataformatconverter-sbom.spdx.json
+          fi
