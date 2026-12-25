@@ -6,6 +6,9 @@
  *
  * KaitaiInflate.inflate(u8, { maxOutput, raw }) -> Uint8Array  (zlib unless raw)
  * KaitaiInflate.inflateRaw(u8, opts)                         (raw deflate)
+ * KaitaiInflate.inflateRawEx(u8, { start, maxOutput })     -> { data, end }
+ *   (raw deflate from offset `start`; `end` is the offset just after the
+ *   stream, e.g. where a gzip / zlib trailer begins)
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
@@ -169,5 +172,10 @@
     return inflateRaw(src, Object.assign({}, opts, { start: 2 })).data;
   }
 
-  return { inflate, inflateRaw: (src, opts) => inflateRaw(src instanceof Uint8Array ? src : new Uint8Array(src), opts).data };
+  const asU8 = (src) => (src instanceof Uint8Array ? src : new Uint8Array(src));
+  return {
+    inflate,
+    inflateRaw: (src, opts) => inflateRaw(asU8(src), opts).data,
+    inflateRawEx: (src, opts) => inflateRaw(asU8(src), opts),
+  };
 });

@@ -36,22 +36,41 @@
         <label>Input format
           <select id="inFormat">
             <option value="auto">Auto-detect</option>
-            <option value="hex">Hex</option>
-            <option value="binary">Binary</option>
-            <option value="base64">Base64</option>
-            <option value="json">JSON</option>
-            <option value="text">Text (UTF-8)</option>
+            <optgroup label="Text">
+              <option value="text">Text (UTF-8)</option>
+              <option value="percent">Percent-encoding (URL)</option>
+            </optgroup>
+            <optgroup label="Binary-to-text">
+              <option value="hex">Hex</option>
+              <option value="binary">Binary</option>
+              <option value="base64">Base64</option>
+              <option value="base64url">Base64url</option>
+              <option value="base32">Base32</option>
+              <option value="base32hex">Base32hex</option>
+            </optgroup>
+            <optgroup label="Compression (decompress hex / Base64)">
+              <option value="gzip">gzip</option>
+              <option value="zlib">zlib</option>
+              <option value="deflate">Raw deflate</option>
+            </optgroup>
+            <optgroup label="Structured">
+              <option value="json">JSON</option>
+              <option value="cbor">CBOR (hex / Base64 to JSON view)</option>
+              <option value="msgpack">MessagePack (hex / Base64 to JSON view)</option>
+            </optgroup>
           </select>
         </label>
+        <label class="opt-check" id="inFormWrap" hidden><input type="checkbox" id="inForm"> Form encoding (+ is a space)</label>
         <label class="file-btn">Load file<input type="file" id="fileInput" class="visually-hidden"></label>
         <button id="convertBtn" class="primary">Convert</button>
         <button id="clearBtn">Clear</button>
         <span id="detected" class="muted"></span>
         <span id="detectChips" class="detect-chips" role="group" aria-label="Possible input formats" hidden></span>
       </div>
-      <textarea id="input" aria-label="Input data" aria-describedby="inputError" spellcheck="false" placeholder="Paste hex, binary, Base64, JSON, TLV hex or text here..."></textarea>
+      <textarea id="input" aria-label="Input data" aria-describedby="inputError" spellcheck="false" placeholder="Paste hex, binary, Base64, Base32, percent-encoded, JSON, gzip / CBOR hex or text here..."></textarea>
       <p id="inputError" class="field-error" role="alert"></p>
       <p id="inputNote" class="muted note-box" hidden></p>
+      <p id="convertInfo" class="muted note-box" aria-live="polite" hidden></p>
 
       <div class="outputs">
         <div class="out">
@@ -73,6 +92,39 @@
         <div class="out">
           <div class="out-head"><h3 id="outTextLabel">Text (UTF-8)</h3><button class="copy" data-copy="outText" aria-label="Copy text">Copy</button></div>
           <textarea id="outText" aria-labelledby="outTextLabel" readonly spellcheck="false"></textarea>
+        </div>
+        <div class="out wide" id="outOtherBox">
+          <div class="out-head out-head-wrap"><h3 id="outOtherLabel">Encode as</h3>
+            <label class="muted">Output format
+              <select id="outFormat">
+                <optgroup label="Text">
+                  <option value="percent">Percent-encoding (URL)</option>
+                </optgroup>
+                <optgroup label="Binary-to-text">
+                  <option value="base64url">Base64url</option>
+                  <option value="base32" selected>Base32</option>
+                  <option value="base32hex">Base32hex</option>
+                </optgroup>
+                <optgroup label="Compression (compress the bytes)">
+                  <option value="gzip">gzip</option>
+                  <option value="zlib">zlib</option>
+                  <option value="deflate">Raw deflate</option>
+                </optgroup>
+                <optgroup label="Structured (encode the JSON)">
+                  <option value="cbor">CBOR</option>
+                  <option value="msgpack">MessagePack</option>
+                </optgroup>
+              </select>
+            </label>
+            <label class="muted opt-check" id="outPadWrap"><input type="checkbox" id="outPad" checked> Padding</label>
+            <label class="muted opt-check" id="outFormWrap" hidden><input type="checkbox" id="outForm"> Form encoding (+ for space)</label>
+            <label class="muted" id="outAsWrap" hidden>Show as
+              <select id="outAs"><option value="hex">Hex</option><option value="base64">Base64</option></select>
+            </label>
+            <button type="button" id="outOtherUse" hidden title="Replace the working buffer with these encoded bytes">Use as buffer</button>
+            <button class="copy" data-copy="outOther" aria-label="Copy encoded output">Copy</button></div>
+          <textarea id="outOther" aria-labelledby="outOtherLabel" aria-describedby="outOtherInfo" readonly spellcheck="false"></textarea>
+          <p id="outOtherInfo" class="muted out-note"></p>
         </div>
         <div class="out wide">
           <div class="out-head"><h3 id="outJsonLabel">JSON</h3><button class="copy" data-copy="outJson" aria-label="Copy JSON">Copy</button></div>
@@ -452,6 +504,7 @@ curl -X POST http://localhost:8080/api/download \
     </section>
   </main>
 
+  <script src="lib/binenc.js"></script>
   <script src="lib/codec.js"></script>
   <script src="lib/decode-util.js"></script>
   <script src="lib/dec-emv.js"></script>

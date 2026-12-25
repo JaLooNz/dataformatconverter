@@ -474,3 +474,11 @@ input[name="heEndian"] { width: 1.5rem; height: 1.5rem; margin: 0 .25rem 0 0; ve
 .ec-steps dd { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 600px) { .ec-steps { grid-template-columns: minmax(0, 1fr); } .ec-steps dd { margin-bottom: 4px; } }
 .cmp-legend > span { white-space: nowrap; }
+
+/* Convert: encoding options and the "Encode as" pane */
+.opt-check { min-height: 24px; }
+.opt-check input { width: 18px; height: 18px; margin: 0; }
+.out-head-wrap { flex-wrap: wrap; row-gap: 6px; }
+.out-head-wrap label select { min-height: 28px; }
+#outOtherUse { padding: 2px 8px; font-size: 12px; min-height: 24px; }
+#convertInfo { white-space: pre-line; }

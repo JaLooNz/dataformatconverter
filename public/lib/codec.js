@@ -106,6 +106,135 @@
     return out;
   }
 
+  // ---------- Base64url (RFC 4648 section 5) ----------
+  // Output is unpadded unless pad is true; input may be padded or not, but must
+  // use the URL-safe alphabet (- _ instead of + /).
+  function bytesToBase64Url(bytes, pad) {
+    const s = bytesToBase64(bytes, true);
+    return pad ? s + '='.repeat((4 - (s.length % 4)) % 4) : s;
+  }
+
+  function base64UrlToBytes(str) {
+    str = String(str);
+    for (let i = 0; i < str.length; i++) {
+      const c = str[i];
+      if (c === '+' || c === '/') {
+        throw new Error('"' + c + '" at position ' + (i + 1) + ' is not in the Base64url alphabet (it uses - and _); choose Base64 for standard Base64');
+      }
+    }
+    return base64ToBytes(str);
+  }
+
+  // ---------- Base32 / Base32hex (RFC 4648 sections 6 and 7) ----------
+  const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  const B32HEX = '0123456789ABCDEFGHIJKLMNOPQRSTUV';
+  function b32Lookup(alpha) {
+    const t = new Int8Array(128).fill(-1);
+    for (let i = 0; i < 32; i++) { t[alpha.charCodeAt(i)] = i; t[alpha.toLowerCase().charCodeAt(i)] = i; }
+    return t;
+  }
+  const B32_LOOKUP = b32Lookup(B32);
+  const B32HEX_LOOKUP = b32Lookup(B32HEX);
+
+  // opts: { hex: Base32hex alphabet, pad: add '=' padding (default true) }
+  function bytesToBase32(bytes, opts) {
+    const o = opts || {};
+    const alpha = o.hex ? B32HEX : B32;
+    const out = [];
+    let buf = 0, bits = 0;
+    for (let i = 0; i < bytes.length; i++) {
+      buf = ((buf & 0xff) << 8) | bytes[i];
+      bits += 8;
+      while (bits >= 5) { bits -= 5; out.push(alpha[(buf >> bits) & 31]); }
+    }
+    if (bits) out.push(alpha[(buf << (5 - bits)) & 31]);
+    let s = out.join('');
+    if (o.pad !== false && s.length % 8) s += '='.repeat(8 - (s.length % 8));
+    return s;
+  }
+
+  // Case-insensitive; whitespace is ignored; padding is optional but must be right when present.
+  function base32ToBytes(str, opts) {
+    const o = opts || {};
+    const name = o.hex ? 'Base32hex' : 'Base32';
+    const look = o.hex ? B32HEX_LOOKUP : B32_LOOKUP;
+    str = String(str);
+    const vals = [];
+    let pad = 0;
+    for (let i = 0; i < str.length; i++) {
+      const c = str.charCodeAt(i);
+      if (isSpaceCode(c)) continue;
+      if (c === 61) { pad++; continue; }
+      const v = c < 128 ? look[c] : -1;
+      if (v < 0 || pad) {
+        throw new Error((pad && v >= 0 ? 'Data after "=" padding' : 'Invalid ' + name + ' ' + describeChar(str, i)) + ' at position ' + (i + 1));
+      }
+      vals.push(v);
+    }
+    const rem = vals.length % 8;
+    if (rem === 1 || rem === 3 || rem === 6) throw new Error('Invalid ' + name + ' length: ' + vals.length + ' characters (a final group of ' + rem + ' is impossible)');
+    if (pad && (vals.length + pad) % 8) throw new Error('Invalid ' + name + ' padding: ' + pad + ' "=" after ' + vals.length + ' characters (the padded length must be a multiple of 8)');
+    const out = new Uint8Array(Math.floor((vals.length * 5) / 8));
+    let buf = 0, bits = 0, o2 = 0;
+    for (let i = 0; i < vals.length; i++) {
+      buf = ((buf & 0xff) << 5) | vals[i];
+      bits += 5;
+      if (bits >= 8) { bits -= 8; out[o2++] = (buf >> bits) & 0xff; }
+    }
+    return out;
+  }
+
+  // ---------- Percent-encoding (RFC 3986) ----------
+  // Every byte except the unreserved set A-Z a-z 0-9 - . _ ~ becomes %XX. With
+  // opts.form (application/x-www-form-urlencoded), space is written as '+'.
+  function isUnreserved(b) {
+    return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b === 45 || b === 46 || b === 95 || b === 126;
+  }
+  const PCT = [];
+  for (let i = 0; i < 256; i++) PCT.push('%' + i.toString(16).toUpperCase().padStart(2, '0'));
+  function percentEncode(bytes, opts) {
+    const form = !!(opts && opts.form);
+    const out = new Array(bytes.length);
+    for (let i = 0; i < bytes.length; i++) {
+      const b = bytes[i];
+      out[i] = isUnreserved(b) ? String.fromCharCode(b) : form && b === 32 ? '+' : PCT[b];
+    }
+    return out.join('');
+  }
+
+  // %XX escapes become bytes, other characters their UTF-8 bytes. '+' is a space
+  // only with opts.form. A malformed escape throws with its 1-based position.
+  function percentDecode(str, opts) {
+    const form = !!(opts && opts.form);
+    str = String(str);
+    const out = new Uint8Array(str.length * 3);
+    const te = new TextEncoder();
+    let o = 0, runStart = 0;
+    const flush = (end) => {
+      if (end > runStart) { const r = te.encodeInto(str.slice(runStart, end), out.subarray(o)); o += r.written; }
+    };
+    for (let i = 0; i < str.length; i++) {
+      const c = str.charCodeAt(i);
+      if (c === 37) {
+        flush(i);
+        if (!isHexCode(str.charCodeAt(i + 1)) || !isHexCode(str.charCodeAt(i + 2))) {
+          const e = new Error('Invalid percent-escape "' + str.substr(i, 3) + '" at position ' + (i + 1) + ' (expected % followed by two hex digits)');
+          e.position = i + 1;
+          throw e;
+        }
+        out[o++] = parseInt(str.substr(i + 1, 2), 16);
+        i += 2;
+        runStart = i + 1;
+      } else if (c === 43 && form) {
+        flush(i);
+        out[o++] = 32;
+        runStart = i + 1;
+      }
+    }
+    flush(str.length);
+    return out.slice(0, o);
+  }
+
   // ---------- Text ----------
   function textToBytes(str) {
     return new TextEncoder().encode(String(str));
@@ -445,6 +574,45 @@
     }
   }
 
+  // Lossless JSON tree for encoders (CBOR, MessagePack): numbers keep their source
+  // text. Nodes: { t: 'num', s } | { t: 'str', v } | { t: 'lit', v } |
+  // { t: 'arr', items } | { t: 'obj', entries: [[key, node]] }. Duplicate keys keep
+  // the last value (like JSON.parse) and are listed in tree.duplicates.
+  const TREE_MAX_DEPTH = 1000;
+  function parseJsonTree(str) {
+    const tokens = scanJson(str, false).tokens;
+    const stack = [];
+    const duplicates = [];
+    let root = null, key = null;
+    function put(node) {
+      const f = stack[stack.length - 1];
+      if (!f) { root = node; return; }
+      if (f.node.t === 'arr') { f.node.items.push(node); return; }
+      if (f.index.has(key)) { duplicates.push(key); f.node.entries[f.index.get(key)][1] = node; }
+      else { f.index.set(key, f.node.entries.length); f.node.entries.push([key, node]); }
+    }
+    for (let k = 0; k < tokens.length; k++) {
+      const tok = tokens[k];
+      switch (tok.t) {
+        case '{': case '[': {
+          const node = tok.t === '{' ? { t: 'obj', entries: [] } : { t: 'arr', items: [] };
+          put(node);
+          if (stack.length >= TREE_MAX_DEPTH) throw new Error('JSON nesting is deeper than ' + TREE_MAX_DEPTH + ' levels');
+          stack.push({ node, index: tok.t === '{' ? new Map() : null });
+          break;
+        }
+        case '}': case ']': stack.pop(); break;
+        case 'key': key = JSON.parse(tok.s); break;
+        case 'str': put({ t: 'str', v: JSON.parse(tok.s) }); break;
+        case 'num': put({ t: 'num', s: tok.s }); break;
+        case 'lit': put({ t: 'lit', v: tok.s === 'null' ? null : tok.s === 'true' }); break;
+        default: break;
+      }
+    }
+    root.duplicates = duplicates;
+    return root;
+  }
+
   // ---------- Format detection ----------
   //
   // detectCandidates(str) scores every plausible reading of the input and returns
@@ -476,7 +644,21 @@
   //            +0.3 for spaces between mostly-letter content, +0.1 for punctuation (incl. - _),
   //            +0.3 for non-ASCII characters, -0.2 for control characters.
   // Ties are broken in the order json, binary, hex, base64, text.
-  const FORMAT_ORDER = ['json', 'binary', 'hex', 'base64', 'text'];
+  //  - base64url: also offered (just below base64, which decodes it too) when the
+  //            Base64 alphabet used is the URL-safe one (- or _).
+  //  - base32: A-Z 2-7 in one case, >= 8 characters, a valid RFC 4648 length and either
+  //            padding or both letters and digits. 0.55, +0.2 with padding, +0.1 for
+  //            >= 16 characters; 0.3 when it is also valid hex.
+  //  - percent: only URI characters and at least one valid %XX escape (no invalid
+  //            '%'): 0.6, 0.75 with two or more escapes.
+  //  - gzip / zlib: hex or Base64 text whose bytes start with a gzip header (1F 8B 08)
+  //            or a zlib header (78 01/5E/9C/DA with a valid FCHECK): just below the
+  //            hex / Base64 reading, so they are offered as chips but not chosen.
+  //  - cbor / msgpack: 0.25, only when the decoded bytes start with a container or
+  //            tag and parse completely as exactly one item.
+  const FORMAT_ORDER = ['json', 'binary', 'hex', 'base64', 'base64url', 'base32', 'percent', 'gzip', 'zlib', 'cbor', 'msgpack', 'text'];
+  const SNIFF_MAX = 256 * 1024; // gzip / zlib / CBOR / MessagePack sniffing is skipped above this many characters
+  const STRUCT_SNIFF_MAX = 64 * 1024; // bytes parsed for the CBOR / MessagePack check
 
   function isSpaceCode(c) { return c === 32 || c === 9 || c === 10 || c === 13 || c === 11 || c === 12; }
   function isHexCode(c) { return (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102); }
@@ -575,7 +757,77 @@
     else if (data >= 8 && !(upper && lower)) { confidence -= 0.15; why.push('single case'); }
     if (!nonHex && !pad) { confidence -= 0.1; why.push('also valid hex'); }
     if (spaces) { confidence -= 0.15; why.push('contains spaces'); }
-    return { confidence, reason: 'Base64 alphabet' + (why.length ? ': ' + why.join(', ') : '') };
+    return { confidence, reason: 'Base64 alphabet' + (why.length ? ': ' + why.join(', ') : ''), urlSafe: url > 0 };
+  }
+
+  function scoreBase32(s) {
+    let upper = 0, lower = 0, digits = 0, pad = 0, nonHex = 0;
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      if (c === 61) { pad++; continue; }
+      if (pad) return null;
+      if (c >= 65 && c <= 90) upper++;
+      else if (c >= 97 && c <= 122) lower++;
+      else if (c >= 50 && c <= 55) digits++;
+      else return null;
+      if (!isHexCode(c)) nonHex++;
+    }
+    const data = upper + lower + digits;
+    if ((upper && lower) || data + pad < 8) return null;
+    const rem = data % 8;
+    if (rem === 1 || rem === 3 || rem === 6) return null;
+    if (pad && (data + pad) % 8) return null;
+    if (!pad && !(digits && (upper || lower))) return null;
+    let confidence = 0.55;
+    const why = [];
+    if (pad) { confidence += 0.2; why.push('padding'); }
+    if (data >= 16) { confidence += 0.1; why.push(data + ' characters'); }
+    if (!nonHex) { confidence = 0.3; why.push('also valid hex'); }
+    return { confidence, reason: 'Base32 alphabet (A-Z 2-7)' + (why.length ? ': ' + why.join(', ') : '') };
+  }
+
+  // RFC 3986 characters: unreserved, gen-delims, sub-delims and '%'.
+  function isUriCode(c) {
+    return isUnreserved(c) || c === 37 || (c >= 33 && c <= 47 && c !== 34) || c === 58 || c === 59 || c === 61 || c === 63 || c === 64 || c === 91 || c === 93;
+  }
+
+  function scorePercent(s) {
+    let escapes = 0;
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      if (!isUriCode(c)) return null;
+      if (c === 37) {
+        if (!isHexCode(s.charCodeAt(i + 1)) || !isHexCode(s.charCodeAt(i + 2))) return null;
+        escapes++;
+        i += 2;
+      }
+    }
+    if (!escapes) return null;
+    return escapes >= 2
+      ? { confidence: 0.75, reason: escapes + ' %XX escapes' }
+      : { confidence: 0.6, reason: 'one %XX escape' };
+  }
+
+  // Container formats inside hex / Base64 text. `src` is the hex or Base64 candidate.
+  function sniffContainers(s, format, src, add) {
+    if (s.length > SNIFF_MAX) return;
+    let b;
+    try { b = format === 'hex' ? hexToBytes(s) : base64ToBytes(s); } catch (e) { return; }
+    const label = format === 'hex' ? 'hex' : 'Base64';
+    if (b.length >= 18 && b[0] === 0x1f && b[1] === 0x8b && b[2] === 8 && !(b[3] & 0xe0)) {
+      add('gzip', { confidence: src.confidence - 0.05, reason: 'the ' + label + ' decodes to a gzip header (1F 8B 08)' });
+    }
+    if (b.length >= 8 && b[0] === 0x78 && (b[1] === 0x01 || b[1] === 0x5e || b[1] === 0x9c || b[1] === 0xda) && ((b[0] << 8) | b[1]) % 31 === 0) {
+      add('zlib', { confidence: src.confidence - 0.1, reason: 'the ' + label + ' decodes to a zlib header (' + bytesToHex(b.subarray(0, 2), ' ') + ')' });
+    }
+    const B = binEnc(true);
+    if (!B || b.length < 2 || b.length > STRUCT_SNIFF_MAX) return;
+    if (b[0] >= 0x80 && b[0] <= 0xdb && B.cborDecode(b).ok) {
+      add('cbor', { confidence: 0.25, reason: 'the ' + label + ' parses completely as one CBOR item' });
+    }
+    if (((b[0] >= 0x80 && b[0] <= 0x9f) || (b[0] >= 0xdc && b[0] <= 0xdf)) && B.msgpackDecode(b).ok) {
+      add('msgpack', { confidence: 0.25, reason: 'the ' + label + ' parses completely as one MessagePack object' });
+    }
   }
 
   function scoreText(s) {
@@ -627,7 +879,13 @@
     const hex = scoreHex(s);
     if (hex && bin) { hex.confidence = Math.min(hex.confidence, 0.6); hex.reason += ', but also binary'; }
     add('hex', hex);
-    add('base64', scoreBase64(s));
+    const b64 = scoreBase64(s);
+    add('base64', b64);
+    if (b64 && b64.urlSafe) add('base64url', { confidence: b64.confidence - 0.01, reason: 'URL-safe Base64 alphabet (- _)' });
+    add('base32', scoreBase32(s));
+    add('percent', scorePercent(s));
+    if (hex && hex.confidence >= 0.55) sniffContainers(s, 'hex', hex, add);
+    else if (b64 && b64.confidence >= 0.5) sniffContainers(s, 'base64', b64, add);
     add('text', scoreText(s));
     out.sort(function (a, b) {
       return b.confidence - a.confidence || FORMAT_ORDER.indexOf(a.format) - FORMAT_ORDER.indexOf(b.format);
@@ -639,16 +897,115 @@
     return detectCandidates(str)[0].format;
   }
 
-  function toBytes(str, format) {
-    if (!format || format === 'auto') format = detectFormat(str);
-    switch (format) {
-      case 'hex': return hexToBytes(str);
-      case 'binary': return binaryToBytes(str);
-      case 'base64': return base64ToBytes(str);
-      case 'json': validateJson(str); return textToBytes(str);
-      case 'text': return textToBytes(str);
-      default: throw new Error('Unknown format: ' + format);
+  // ---------- Input / output formats ----------
+  // Container formats read bytes (hex, Base64 or binary text) and decode them.
+  const CONTAINER_FORMATS = ['gzip', 'zlib', 'deflate', 'cbor', 'msgpack'];
+  const FORMAT_LABELS = {
+    auto: 'auto-detect', hex: 'hex', binary: 'binary', base64: 'Base64', base64url: 'Base64url', base32: 'Base32',
+    base32hex: 'Base32hex', percent: 'percent-encoding', json: 'JSON', text: 'text', gzip: 'gzip', zlib: 'zlib',
+    deflate: 'raw deflate', cbor: 'CBOR', msgpack: 'MessagePack',
+  };
+
+  function binEnc(optional) {
+    const g = typeof globalThis !== 'undefined' ? globalThis : {};
+    if (g.BinEnc) return g.BinEnc;
+    if (typeof require === 'function' && typeof module === 'object') return require('./binenc.js');
+    if (optional) return null;
+    throw new Error('binenc.js is not loaded');
+  }
+
+  // Bytes from hex, Base64 or binary text (whichever reading scores best).
+  function textToBinary(str, what) {
+    const s = String(str).trim();
+    if (!s) return new Uint8Array(0);
+    const c = [['hex', scoreHex(s)], ['base64', scoreBase64(s)], ['binary', scoreBinary(s)]]
+      .filter((x) => x[1]).sort((a, b) => b[1].confidence - a[1].confidence);
+    if (!c.length) throw new Error((what || 'This format') + ' input must be hex, Base64 or binary text (the compressed or encoded bytes)');
+    if (c[0][0] === 'hex') return hexToBytes(s);
+    if (c[0][0] === 'binary') return binaryToBytes(s);
+    return base64ToBytes(s);
+  }
+
+  // Decode the bytes of a container format: { bytes, info: [lines] }.
+  // gzip / zlib / deflate give the decompressed bytes; CBOR / MessagePack give
+  // the UTF-8 bytes of their JSON view.
+  function decodeBytes(u8, format, opts) {
+    const B = binEnc();
+    if (format === 'gzip' || format === 'zlib' || format === 'deflate') {
+      const r = B.decompress(u8, format, opts);
+      r.info.push(FORMAT_LABELS[format] + ': ' + u8.length.toLocaleString('en-US') + ' -> ' + r.bytes.length.toLocaleString('en-US') + ' bytes');
+      return { bytes: r.bytes, info: r.info };
     }
+    if (format === 'cbor' || format === 'msgpack') {
+      const r = format === 'cbor' ? B.cborDecode(u8) : B.msgpackDecode(u8);
+      if (!r.ok) throw new Error(r.error);
+      return {
+        bytes: textToBytes(r.text),
+        info: [FORMAT_LABELS[format] + ': ' + u8.length.toLocaleString('en-US') + ' bytes, ' + r.items.toLocaleString('en-US') +
+          ' item' + (r.items === 1 ? '' : 's') + ', shown as a JSON view (byte strings as "h\'..\'", tags as {"tag": n, "value": ...})'],
+      };
+    }
+    throw new Error('Unknown container format: ' + format);
+  }
+
+  // Parse input text in `format`: { bytes, format, info: [lines] }.
+  // opts: { form: '+' is a space in percent-encoding }
+  function decodeInput(str, format, opts) {
+    const o = opts || {};
+    if (!format || format === 'auto') format = detectFormat(str);
+    const done = (bytes, info) => ({ bytes, format, info: info || [] });
+    switch (format) {
+      case 'hex': return done(hexToBytes(str));
+      case 'binary': return done(binaryToBytes(str));
+      case 'base64': return done(base64ToBytes(str));
+      case 'base64url': return done(base64UrlToBytes(str));
+      case 'base32': return done(base32ToBytes(str));
+      case 'base32hex': return done(base32ToBytes(str, { hex: true }));
+      case 'percent': return done(percentDecode(String(str).trim(), { form: o.form }));
+      case 'json': validateJson(str); return done(textToBytes(str));
+      case 'text': return done(textToBytes(str));
+      default:
+        if (CONTAINER_FORMATS.indexOf(format) >= 0) {
+          const r = decodeBytes(textToBinary(str, FORMAT_LABELS[format]), format, o);
+          return done(r.bytes, r.info);
+        }
+        throw new Error('Unknown format: ' + format);
+    }
+  }
+
+  function toBytes(str, format, opts) {
+    return decodeInput(str, format, opts).bytes;
+  }
+
+  // Text encodings of bytes. opts: { pad, form, sep }
+  function encodeText(bytes, format, opts) {
+    const o = opts || {};
+    switch (format) {
+      case 'hex': return bytesToHex(bytes, o.sep);
+      case 'binary': return bytesToBinary(bytes);
+      case 'base64': return bytesToBase64(bytes);
+      case 'base64url': return bytesToBase64Url(bytes, !!o.pad);
+      case 'base32': return bytesToBase32(bytes, { pad: o.pad !== false });
+      case 'base32hex': return bytesToBase32(bytes, { hex: true, pad: o.pad !== false });
+      case 'percent': return percentEncode(bytes, { form: o.form });
+      case 'text': return bytesToText(bytes);
+      default: throw new Error('Unknown text encoding: ' + format);
+    }
+  }
+
+  // Compress bytes (gzip / zlib / deflate) -> Promise<{ bytes, method }>. Uses
+  // CompressionStream where available, else stored deflate blocks.
+  function compress(u8, format) { return binEnc().compress(u8, format); }
+  function compressSync(u8, format) { return binEnc().compressSync(u8, format); }
+
+  // JSON text -> CBOR / MessagePack bytes: { bytes, warnings }.
+  function encodeStructured(jsonText, format) {
+    const tree = parseJsonTree(jsonText);
+    const B = binEnc();
+    const r = format === 'cbor' ? B.cborEncode(tree) : format === 'msgpack' ? B.msgpackEncode(tree) : null;
+    if (!r) throw new Error('Unknown structured format: ' + format);
+    if (tree.duplicates.length) r.warnings.unshift('duplicate keys (the last value was used): ' + tree.duplicates.slice(0, 5).map((k) => JSON.stringify(k)).join(', '));
+    return r;
   }
 
   // ---------- BER-TLV ----------
@@ -865,10 +1222,12 @@
   return {
     cleanHex, hexToBytes, bytesToHex, trimTrailing,
     binaryToBytes, bytesToBinary,
-    base64ToBytes, bytesToBase64,
+    base64ToBytes, bytesToBase64, base64UrlToBytes, bytesToBase64Url,
+    base32ToBytes, bytesToBase32, percentEncode, percentDecode,
     textToBytes, bytesToText, isValidUtf8,
-    formatJson, minifyJson, analyzeJson, validateJson,
-    detectFormat, detectCandidates, toBytes,
+    formatJson, minifyJson, analyzeJson, validateJson, parseJsonTree,
+    detectFormat, detectCandidates, toBytes, decodeInput, decodeBytes, textToBinary, encodeText, encodeStructured, compress, compressSync,
+    CONTAINER_FORMATS, FORMAT_LABELS,
     decodeTlv, encodeTlv, encodeLength, tlvToEncodable,
   };
 });

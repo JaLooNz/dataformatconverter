@@ -219,13 +219,128 @@
       full: (b) => Codec.bytesToText(b) + (bufferIsUtf8() ? '' : '\n\n[warning: not valid UTF-8]'),
     },
     outJson: { limit: Infinity, full: jsonOutput },
+    outOther: {
+      // Text encodings are previewed like the other panes; binary results need the whole buffer.
+      get limit() { return OTHER_TEXT.includes($('outFormat').value) ? PREVIEW : Infinity; },
+      full: otherOutput,
+    },
   };
   const OUT_IDS = Object.keys(OUTPUTS);
+
+  // ---------- "Encode as" pane ----------
+  const OTHER_TEXT = ['percent', 'base64url', 'base32', 'base32hex'];
+  const OTHER_COMPRESS = ['gzip', 'zlib', 'deflate'];
+  const OTHER_PREVIEW_BYTES = PREVIEW; // encoded bytes shown in the text box
+  // Last binary result: { key, bytes, info, error, pending: Promise }
+  let other = { key: '' };
+
+  function otherKey() { return bufVersion + '|' + $('outFormat').value; }
+
+  function otherText(u8) {
+    const shown = u8.length > OTHER_PREVIEW_BYTES && !showAll.has('outOther') ? u8.subarray(0, OTHER_PREVIEW_BYTES) : u8;
+    return $('outAs').value === 'base64' ? Codec.bytesToBase64(shown) : Codec.bytesToHex(shown, $('hexSpaced').checked ? ' ' : '');
+  }
+
+  function setOtherInfo(text) { $('outOtherInfo').textContent = text || ''; }
+
+  // Compute the binary result for the current buffer and format (async for compression).
+  function otherResult() {
+    const key = otherKey();
+    if (other.key === key) return other;
+    const fmt = $('outFormat').value;
+    other = { key };
+    if (OTHER_COMPRESS.includes(fmt)) {
+      const src = bytes;
+      other.pending = Codec.compress(src, fmt).then((r) => {
+        if (other.key !== key) return;
+        other.bytes = r.bytes;
+        other.info = FORMAT_NAMES[fmt] + ' via ' + r.method + ': ' + plural(src.length, 'byte') + ' -> ' + plural(r.bytes.length, 'byte') +
+          (src.length ? ' (' + Math.round((r.bytes.length / src.length) * 100) + '%)' : '');
+        other.pending = null;
+        scheduleRender(['outOther']);
+      }, (e) => {
+        if (other.key !== key) return;
+        other.error = e.message;
+        other.pending = null;
+        scheduleRender(['outOther']);
+      });
+      return other;
+    }
+    if (!bytes.length) { other.bytes = new Uint8Array(0); other.info = ''; return other; }
+    if (bytes.length > JSON_MAX) { other.error = 'the buffer is ' + plural(bytes.length, 'byte') + '; ' + FORMAT_NAMES[fmt] + ' is only encoded from JSON up to 1 MiB'; return other; }
+    if (!bufferIsUtf8()) { other.error = 'the buffer is not valid UTF-8 JSON, so there is nothing to encode as ' + FORMAT_NAMES[fmt]; return other; }
+    try {
+      const r = Codec.encodeStructured(Codec.bytesToText(bytes), fmt);
+      other.bytes = r.bytes;
+      other.info = 'JSON encoded as ' + FORMAT_NAMES[fmt] + ': ' + plural(r.bytes.length, 'byte') + (r.warnings.length ? '. Warning: ' + r.warnings.join('; ') : '');
+    } catch (e) {
+      other.error = (e instanceof SyntaxError ? 'not JSON: ' : '') + e.message;
+    }
+    return other;
+  }
+
+  function otherOutput(b) {
+    const fmt = $('outFormat').value;
+    if (OTHER_TEXT.includes(fmt)) {
+      setOtherInfo('');
+      return Codec.encodeText(b, fmt, { pad: $('outPad').checked, form: $('outForm').checked });
+    }
+    const r = otherResult();
+    $('outOtherUse').disabled = !r.bytes;
+    if (r.error) { setOtherInfo(''); return '(' + r.error + ')'; }
+    if (!r.bytes) { setOtherInfo('Compressing…'); return ''; }
+    let info = r.info;
+    if (r.bytes.length > OTHER_PREVIEW_BYTES) {
+      info += showAll.has('outOther') ? '. Showing all bytes.' : '. Showing the first ' + plural(OTHER_PREVIEW_BYTES, 'byte') + '; Copy copies everything.';
+    }
+    setOtherInfo(info);
+    return otherText(r.bytes);
+  }
+
+  async function otherCopyText() {
+    const fmt = $('outFormat').value;
+    if (OTHER_TEXT.includes(fmt)) return otherOutput(bytes);
+    const r = otherResult();
+    if (r.pending) await r.pending;
+    if (r.error || !r.bytes) return $('outOther').value;
+    return $('outAs').value === 'base64' ? Codec.bytesToBase64(r.bytes) : Codec.bytesToHex(r.bytes, $('hexSpaced').checked ? ' ' : '');
+  }
+
+  function syncOutOptions() {
+    const fmt = $('outFormat').value;
+    const text = OTHER_TEXT.includes(fmt);
+    $('outPadWrap').hidden = !(fmt === 'base32' || fmt === 'base32hex' || fmt === 'base64url');
+    $('outFormWrap').hidden = fmt !== 'percent';
+    $('outAsWrap').hidden = text;
+    $('outOtherUse').hidden = text;
+  }
+  // RFC 4648: Base32 is padded, Base64url (section 5) is usually not.
+  let padTouched = false;
+  $('outPad').addEventListener('change', () => { padTouched = true; scheduleRender(['outOther']); });
+  $('outFormat').addEventListener('change', () => {
+    const fmt = $('outFormat').value;
+    if (!padTouched) $('outPad').checked = fmt !== 'base64url';
+    syncOutOptions();
+    scheduleRender(['outOther']);
+  });
+  $('outForm').addEventListener('change', () => scheduleRender(['outOther']));
+  $('outAs').addEventListener('change', () => scheduleRender(['outOther']));
+  $('outOtherUse').addEventListener('click', async () => {
+    const r = otherResult();
+    if (r.pending) await r.pending;
+    if (!r.bytes) return status(r.error || 'Nothing to use', true);
+    const fmt = FORMAT_NAMES[$('outFormat').value];
+    setBytes(r.bytes, 'external');
+    bufferLabel = fmt + ' output';
+    setConvertInfo([]);
+    status('The buffer now holds the ' + fmt + ' output (' + plural(bytes.length, 'byte') + ')');
+  });
+  syncOutOptions();
   const showAll = new Set(); // outputs the user asked to show in full
 
   // One note line ("Showing first N of M bytes  [Show all]") under each output.
   for (const id of OUT_IDS) {
-    if (OUTPUTS[id].limit === Infinity) continue;
+    if (OUTPUTS[id].limit === Infinity && id !== 'outOther') continue;
     const p = document.createElement('p');
     p.className = 'out-note muted';
     p.id = id + 'Note';
@@ -299,7 +414,7 @@
   document.querySelectorAll('.copy').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const id = btn.dataset.copy;
-      const text = OUTPUTS[id] ? OUTPUTS[id].full(bytes) : $(id).value;
+      const text = id === 'outOther' ? await otherCopyText() : OUTPUTS[id] ? OUTPUTS[id].full(bytes) : $(id).value;
       const msg = 'Copied ' + plural(text.length, 'character');
       try {
         await navigator.clipboard.writeText(text);
@@ -315,6 +430,7 @@
   function convert() {
     const input = $('input').value;
     if (inputDetached && !input.trim()) {
+      if (Codec.CONTAINER_FORMATS.includes($('inFormat').value)) return convertBuffer($('inFormat').value);
       status('Input box is empty: keeping the ' + plural(bytes.length, 'byte') + ' buffer. Paste data to replace it.');
       return true;
     }
@@ -323,16 +439,43 @@
       const cands = fmt === 'auto' || chipChosen ? Codec.detectCandidates(input) : null;
       const used = fmt === 'auto' ? cands[0].format : fmt;
       if (cands) showDetect(cands, used); else clearDetect();
-      const b = Codec.toBytes(input, used);
-      setBytes(b, 'input');
+      const r = Codec.decodeInput(input, used, { form: $('inForm').checked });
+      setBytes(r.bytes, 'input');
       fieldError('inputError', 'input', '');
-      status('Converted ' + plural(bytes.length, 'byte') + ' from ' + used);
+      setConvertInfo(r.info);
+      status('Converted ' + plural(bytes.length, 'byte') + ' from ' + (FORMAT_NAMES[used] || used));
       return true;
     } catch (e) {
       fieldError('inputError', 'input', e.message);
+      setConvertInfo([]);
       status(e.message, true);
       return false;
     }
+  }
+
+  // Decompress / decode the working buffer itself (large files are not copied into #input).
+  function convertBuffer(fmt) {
+    try {
+      const r = Codec.decodeBytes(bytes, fmt);
+      const label = bufferLabel;
+      setBytes(r.bytes, 'external');
+      bufferLabel = label ? label + ' (' + FORMAT_NAMES[fmt] + ' decoded)' : '';
+      fieldError('inputError', 'input', '');
+      setConvertInfo(r.info);
+      status('Decoded the buffer as ' + FORMAT_NAMES[fmt] + ': ' + plural(bytes.length, 'byte'));
+      return true;
+    } catch (e) {
+      fieldError('inputError', 'input', e.message);
+      setConvertInfo([]);
+      status(e.message, true);
+      return false;
+    }
+  }
+
+  function setConvertInfo(lines) {
+    const el = $('convertInfo');
+    el.textContent = lines && lines.length ? lines.join('\n') : '';
+    el.hidden = !el.textContent;
   }
 
   $('convertBtn').addEventListener('click', convert);
@@ -345,7 +488,9 @@
   // Detection runs in the browser on every (debounced) edit; only the label and
   // chips update live, the conversion itself still waits for Convert.
   const LIVE_DETECT_MAX = 64 * 1024;
-  const FORMAT_NAMES = { json: 'JSON', binary: 'binary', hex: 'hex', base64: 'Base64', text: 'text' };
+  const FORMAT_NAMES = Object.assign({}, Codec.FORMAT_LABELS);
+  // Readings that give the same bytes: one is not a real alternative to the other.
+  const SAME_BYTES = { base64: 'base64url', base64url: 'base64' };
   // #inFormat was set by clicking a candidate chip. `var` so syncInput() may run before this line.
   var chipChosen = false;
   let liveDetectTimer = 0;
@@ -369,7 +514,8 @@
     $('detected').textContent = 'Detected: ' + FORMAT_NAMES[top.format] +
       (used !== top.format ? ' (using ' + FORMAT_NAMES[used] + ')' : '');
     const box = $('detectChips');
-    const unsure = cands.length > 1 && (top.confidence < 0.6 || top.confidence - cands[1].confidence < 0.2);
+    const rival = cands.find((c, i) => i > 0 && c.format !== SAME_BYTES[top.format]);
+    const unsure = !!rival && (top.confidence < 0.6 || top.confidence - rival.confidence < 0.2);
     if (!unsure && !chipChosen) {
       box.replaceChildren();
       box.hidden = true;
@@ -416,20 +562,26 @@
     if (!chip) return;
     $('inFormat').value = chip.dataset.format;
     chipChosen = true;
+    syncInOptions();
     convert();
   });
+  function syncInOptions() {
+    $('inFormWrap').hidden = $('inFormat').value !== 'percent';
+  }
   $('inFormat').addEventListener('change', () => {
     chipChosen = false;
+    syncInOptions();
     if ($('inFormat').value === 'auto') liveDetect(); else hideDetect();
   });
 
   $('clearBtn').addEventListener('click', () => {
     $('input').value = '';
     clearDetect();
+    setConvertInfo([]);
     fieldError('inputError', 'input', '');
     setBytes(new Uint8Array(0), 'input');
   });
-  $('hexSpaced').addEventListener('change', () => scheduleRender(['outHex']));
+  $('hexSpaced').addEventListener('change', () => scheduleRender(['outHex', 'outOther']));
   $('b64Url').addEventListener('change', () => scheduleRender(['outB64']));
 
   // A file's bytes become the working buffer (file input, drop.js drag/drop/paste).
