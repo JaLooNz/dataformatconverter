@@ -1,0 +1,71 @@
+'use strict';
+const { AxeBuilder } = require('@axe-core/playwright');
+const { test, expect, listTabs, openTab, convertInput, makePng } = require('./fixtures');
+
+const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
+const BLOCKING = new Set(['serious', 'critical']);
+// Known issues in public/ awaiting a fix, as { tabId: ['axe-rule-id', ...] }. They are reported as
+// annotations instead of failing the run; remove an entry once it is fixed.
+const KNOWN = {
+};
+
+// Put some data in each tool so the scan covers rendered trees, hex views and outputs,
+// not just empty forms. Tabs without a recipe (e.g. newly added ones) are scanned as they open.
+const FILL = {
+  async convert(page) { await page.selectOption('#inFormat', 'auto'); await page.fill('#input', '1010'); await expect(page.locator('#detectChips')).toBeVisible(); },
+  async hexeditor(page) { await page.locator('#hexEditor .he-b[data-i="1"]').click(); await page.keyboard.press('Shift+ArrowRight'); },
+  async apdu(page) {
+    await page.selectOption('#apduExample', { index: 1 });
+    await expect(page.locator('#apduOut [role=treeitem]').first()).toBeVisible();
+    await page.locator('#apduOut [role=treeitem][aria-level="2"]').first().locator('> .ft-row').click();
+  },
+  async tlv(page) {
+    await page.fill('#tlvInput', '6F1A840E315041592E5359532E4444463031A5088801025F2D02656E');
+    await page.click('#tlvDecodeBtn');
+    await expect(page.locator('#tlvTree [role=treeitem]').first()).toBeVisible();
+  },
+  async structure(page) {
+    await page.setInputFiles('#stFile', { name: 'tiny.png', mimeType: 'image/png', buffer: makePng(2, 2) });
+    await expect(page.locator('#stTree [role=tree]')).toBeVisible({ timeout: 15000 });
+  },
+  async json(page) { await page.fill('#jsonText', '{"a":1,}'); await page.click('#jsonFormat'); await expect(page.locator('#jsonError')).not.toBeEmpty(); },
+};
+
+function summarize(violations) {
+  return violations.map((v) => ({
+    id: v.id, impact: v.impact, help: v.help,
+    nodes: v.nodes.slice(0, 5).map((n) => n.target.join(' ') + ' :: ' + (n.failureSummary || '').split('\n').slice(1, 2).join('').trim()),
+  }));
+}
+
+for (const scheme of ['light', 'dark']) {
+  test.describe('accessibility (' + scheme + ')', () => {
+    test.use({ colorScheme: scheme });
+
+    test('every tab has no serious or critical axe violations', async ({ page }, testInfo) => {
+      await page.goto('/');
+      await convertInput(page, '00 11 22 33 44 55 66 77', 'hex');
+      const tabs = await listTabs(page);
+      const blocking = {};
+      for (const t of tabs) {
+        await test.step(t.label, async () => {
+          await openTab(page, t.id);
+          if (FILL[t.id]) await FILL[t.id](page);
+          const res = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+          const minor = res.violations.filter((v) => !BLOCKING.has(v.impact));
+          if (minor.length) {
+            testInfo.annotations.push({ type: 'a11y-minor', description: t.id + ': ' + JSON.stringify(summarize(minor)) });
+          }
+          const known = res.violations.filter((v) => BLOCKING.has(v.impact) && (KNOWN[t.id] || []).includes(v.id));
+          if (known.length) {
+            testInfo.annotations.push({ type: 'a11y-known', description: t.id + ': ' + JSON.stringify(summarize(known)) });
+          }
+          const bad = res.violations.filter((v) => BLOCKING.has(v.impact) && !known.includes(v));
+          if (bad.length) blocking[t.id] = summarize(bad);
+        });
+      }
+      if (process.env.E2E_A11Y_LOG) console.log(JSON.stringify(testInfo.annotations, null, 1));
+      expect(blocking, 'serious/critical axe violations by tab').toEqual({});
+    });
+  });
+}

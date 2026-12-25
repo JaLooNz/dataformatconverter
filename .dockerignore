@@ -8,3 +8,8 @@ docs
 .github
 LICENSE
 scripts
+playwright-report
+test-results
+blob-report
+test/e2e
+playwright.config.js
