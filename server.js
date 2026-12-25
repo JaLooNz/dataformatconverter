@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const { URL, URLSearchParams } = require('url');
 const Codec = require('./public/lib/codec.js');
+const Precache = require('./tools/build-precache.js');
 
 const PORT = parseInt(process.env.PORT || '8080', 10);
 const HOST = process.env.HOST || '0.0.0.0';
@@ -21,7 +22,11 @@ const HEADERS_TIMEOUT_MS = envInt('HEADERS_TIMEOUT_MS', 15000);
 // After an oversize request is rejected, keep draining (and discarding) the
 // client's upload for at most this long so it can read the 413 before close.
 const LINGER_MS = 2000;
-const PUBLIC_DIR = path.join(__dirname, 'public');
+// PUBLIC_DIR serves the frontend from another folder (used by the e2e update test).
+const PUBLIC_DIR = process.env.PUBLIC_DIR ? path.resolve(process.env.PUBLIC_DIR) : path.join(__dirname, 'public');
+// Release version (yy.mm.dd), shown in the page and part of the service worker's build id.
+// APP_VERSION (set at image build) wins over a version recorded in public/precache.json.
+const APP_VERSION = process.env.APP_VERSION || Precache.readVersion(PUBLIC_DIR) || 'dev';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -31,6 +36,7 @@ const MIME = {
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
   '.png': 'image/png',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
 };
 
 const SECURITY_HEADERS = {
@@ -242,12 +248,47 @@ async function handleDownload(req, res, url) {
   });
 }
 
+/*
+ * Service worker support. The precache manifest is computed from the files actually served
+ * (re-hashing only files whose size or mtime changed), so it can never be stale. Its build id
+ * is stamped into sw.js: any change to an app file changes sw.js, and the browser installs
+ * the new worker, which precaches the new files.
+ */
+const precacheCache = new Map();
+function currentPrecache() {
+  return Precache.buildManifest(PUBLIC_DIR, { version: APP_VERSION, cache: precacheCache });
+}
+const SW_BUILD_PLACEHOLDER = '__PRECACHE_BUILD__';
+
+function sendRevalidated(req, res, type, body) {
+  const buf = Buffer.from(body);
+  res.writeHead(200, Object.assign({}, SECURITY_HEADERS, {
+    'Content-Type': type,
+    'Content-Length': buf.length,
+    'Cache-Control': 'no-cache',
+  }));
+  res.end(req.method === 'HEAD' ? undefined : buf);
+}
+
+function servePwa(req, res, rel) {
+  const manifest = currentPrecache();
+  if (rel === '/' + Precache.MANIFEST_NAME) {
+    return sendRevalidated(req, res, MIME['.json'], Precache.serialize(manifest));
+  }
+  let src;
+  try { src = fs.readFileSync(path.join(PUBLIC_DIR, 'sw.js'), 'utf8'); } catch (e) {
+    return send(res, 404, 'Not found', { 'Content-Type': 'text/plain' });
+  }
+  return sendRevalidated(req, res, MIME['.js'], src.split(SW_BUILD_PLACEHOLDER).join(manifest.build));
+}
+
 function serveStatic(req, res, url) {
   let rel;
   try { rel = decodeURIComponent(url.pathname); } catch (e) {
     throw httpError(400, 'Malformed percent-encoding in URL');
   }
   if (rel === '/') rel = '/index.html';
+  if (rel === '/sw.js' || rel === '/' + Precache.MANIFEST_NAME) return servePwa(req, res, rel);
   const file = path.normalize(path.join(PUBLIC_DIR, rel));
   if (!file.startsWith(PUBLIC_DIR + path.sep)) return send(res, 403, 'Forbidden');
   fs.stat(file, function (err, st) {
@@ -303,4 +344,4 @@ if (require.main === module) {
 function setMaxBodyBytes(n) { MAX_BODY = n; }
 function getMaxBodyBytes() { return MAX_BODY; }
 
-module.exports = { server, sanitizeFilename, contentDisposition, setMaxBodyBytes, getMaxBodyBytes };
+module.exports = { server, currentPrecache, APP_VERSION, sanitizeFilename, contentDisposition, setMaxBodyBytes, getMaxBodyBytes };

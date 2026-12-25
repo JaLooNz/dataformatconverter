@@ -193,3 +193,40 @@ test('bidi control characters are removed from filenames', async () => {
   });
   assert.match(res.headers.get('content-disposition'), /filename="invoicefdp.exe"/);
 });
+
+test('service worker, precache manifest and web app manifest are revalidated', async () => {
+  const { currentPrecache, APP_VERSION } = require('../server.js');
+  const sw = await fetch(base + '/sw.js');
+  assert.strictEqual(sw.status, 200);
+  assert.match(sw.headers.get('content-type'), /^text\/javascript/);
+  assert.strictEqual(sw.headers.get('cache-control'), 'no-cache');
+  assert.strictEqual(sw.headers.get('service-worker-allowed'), null);
+  const swText = await sw.text();
+  const build = currentPrecache().build;
+  assert.ok(swText.includes("const BUILD = '" + build + "'"), 'build id stamped into sw.js');
+  assert.ok(!swText.includes('__PRECACHE_BUILD__'));
+
+  const pc = await fetch(base + '/precache.json');
+  assert.strictEqual(pc.status, 200);
+  assert.match(pc.headers.get('content-type'), /^application\/json/);
+  assert.strictEqual(pc.headers.get('cache-control'), 'no-cache');
+  const m = await pc.json();
+  assert.strictEqual(m.build, build);
+  assert.strictEqual(m.version, APP_VERSION);
+  assert.ok(m.files['index.html'] && m.files['lib/kaitai/structure-worker.js']);
+  assert.strictEqual((await fetch(base + '/precache.json', { method: 'HEAD' })).status, 200);
+
+  const wm = await fetch(base + '/manifest.webmanifest');
+  assert.strictEqual(wm.status, 200);
+  assert.match(wm.headers.get('content-type'), /^application\/manifest\+json/);
+  assert.strictEqual(wm.headers.get('cache-control'), 'no-cache');
+  const manifest = await wm.json();
+  assert.strictEqual(manifest.name, 'Data Format Converter');
+  assert.strictEqual(manifest.display, 'standalone');
+
+  const idx = await fetch(base + '/');
+  assert.strictEqual(idx.headers.get('cache-control'), 'no-cache');
+  const png = await fetch(base + '/icons/icon-192.png');
+  assert.strictEqual(png.headers.get('content-type'), 'image/png');
+  assert.deepStrictEqual([...new Uint8Array(await png.arrayBuffer()).slice(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
+});

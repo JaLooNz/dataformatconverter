@@ -7,19 +7,26 @@ FROM --platform=$BUILDPLATFORM node:22-alpine@sha256:83d923b3c7447fd998cbada9d91
 WORKDIR /app
 COPY package.json ./
 COPY server.js ./
+COPY tools ./tools
 COPY public ./public
 COPY test ./test
 RUN npm test
+# Release version (yy.mm.dd, set by CI), recorded with the service worker's precache manifest.
+ARG APP_VERSION=dev
+RUN node tools/build-precache.js --version "$APP_VERSION"
 
 # ---- Stage 2: runtime ----
 # Distroless image: Node.js only, no shell or package manager, runs as non-root.
 # Pinned by digest; Renovate opens PRs when a new digest is published.
 FROM gcr.io/distroless/nodejs22-debian13:nonroot@sha256:985b7a195968208e02e7af9713e0941b395b71a0cc861f218991076a73a28533
 WORKDIR /app
+ARG APP_VERSION=dev
 ENV NODE_ENV=production \
+    APP_VERSION=$APP_VERSION \
     PORT=8080 \
     HOST=0.0.0.0
 COPY --from=test /app/package.json /app/server.js ./
+COPY --from=test /app/tools ./tools
 COPY --from=test /app/public ./public
 EXPOSE 8080
 USER nonroot

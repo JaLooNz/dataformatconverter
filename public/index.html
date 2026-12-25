@@ -5,12 +5,23 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Data Format Converter</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="theme-color" content="#f7f8fa" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#14171c" media="(prefers-color-scheme: dark)">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to main content</a>
   <header>
     <h1>Data Format Converter</h1>
+    <div class="app-notices">
+      <span id="offlineBadge" class="offline-badge" hidden>Offline</span>
+      <div id="updateBanner" class="update-banner" hidden>
+        <span>A new version is available.</span>
+        <button type="button" id="updateReload" class="primary">Reload</button>
+      </div>
+    </div>
     <nav class="tabs" role="tablist" aria-label="Tools">
       <button class="tab active" data-tab="convert" role="tab" id="tabbtn-convert" aria-controls="tab-convert" aria-selected="true">Convert</button>
       <button class="tab" data-tab="hexeditor" role="tab" id="tabbtn-hexeditor" aria-controls="tab-hexeditor" aria-selected="false" tabindex="-1">Hex editor</button>
@@ -492,6 +503,7 @@
         <p class="muted" id="dlTypeNote">For inline viewing in the browser, pick a type the browser can show. HTML, SVG and XML are deliberately not offered, because they could run scripts.</p>
       </form>
       <p class="muted" id="dlInfo"></p>
+      <p class="field-error" id="dlOffline" hidden>You are offline: "Via the server" needs a connection to the server. "In the browser" still works.</p>
       <details>
         <summary>API usage</summary>
 <pre>curl -X POST "http://localhost:8080/api/download?filename=out.bin&amp;disposition=attachment" \
@@ -503,6 +515,9 @@ curl -X POST http://localhost:8080/api/download \
       </details>
     </section>
   </main>
+  <footer id="appFooter" class="app-footer" hidden>
+    <p class="muted">Version <span id="appVersion"></span></p>
+  </footer>
 
   <script src="lib/binenc.js"></script>
   <script src="lib/codec.js"></script>
@@ -530,5 +545,7 @@ curl -X POST http://localhost:8080/api/download \
   <script src="lib/emv-crypto.js"></script>
   <script src="emv-crypto.js"></script>
   <script src="drop.js"></script>
+  <script src="pwa.js"></script>
+  <script src="history.js"></script>
 </body>
 </html>

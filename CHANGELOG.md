@@ -14,6 +14,8 @@ First versioned release. Everything runs in the browser; the server only serves 
 - JSON formatter, minifier and validator that keeps numbers and duplicate keys exactly as written.
 - Download as `application/octet-stream` (or another safe type) inline or as an attachment, in the browser or through the server.
 - Drop or paste a file on any tab; it opens in the best-fitting tab.
+- Install as an app (PWA) that works offline when served from localhost or HTTPS; an installed copy shows a banner and reloads into each new release.
+- Optional history of recent inputs, off by default, kept only in this browser's local storage, with a clear button. The EMV crypto and Download tabs are never recorded.
 
 ### Decoders
 - APDU / card data: ISO 7816-4, ISO 14443, GlobalPlatform and EMV commands, responses and traces, TLV data elements and bitmap fields.

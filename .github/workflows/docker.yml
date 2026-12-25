@@ -136,6 +136,8 @@ jobs:
           platforms: linux/amd64
           load: true
           tags: dataformatconverter:scan
+          build-args: |
+            APP_VERSION=${{ steps.version.outputs.version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -175,6 +177,8 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            APP_VERSION=${{ steps.version.outputs.version }}
           provenance: mode=max
           sbom: true
           cache-from: type=gha

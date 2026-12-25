@@ -25,6 +25,8 @@ module.exports = defineConfig({
     baseURL: BASE_URL,
     trace: 'off',
     acceptDownloads: true,
+    // The service worker would serve later page loads from its cache; only pwa.spec.js allows it.
+    serviceWorkers: 'block',
     launchOptions: executablePath ? { executablePath } : {},
   },
   projects: [

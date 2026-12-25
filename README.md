@@ -84,6 +84,7 @@ Where a meaning is payment-scheme proprietary or edition-dependent, it is labell
 - **Download**: by default the file is built in the browser (Blob), so there's no size limit and nothing is uploaded. Use attachment to save it, or inline to open it in a new tab as a safe type (text, JSON, PDF, images, audio, video). Alternatively, the server mode posts the bytes to `/api/download`, which returns `application/octet-stream` with `Content-Disposition: inline` or `attachment`. That endpoint is also what curl and scripts use.
 - **Hex editor tools**: select a byte range (Shift+click, drag, Shift+arrows), copy it as hex, a C/Java/Python array, Base64 or a hexdump, and paste hex. It also computes checksums and hashes (XOR/LRC, CRC-8/16/32/32C, CRC_A/CRC_B, Adler-32, MD5, SHA-1/256/384/512) and shows a data inspector (signed/unsigned integers and floats in little or big endian, BCD, dates, GUID).
 - **Drop or paste a file anywhere**: drag a file onto any tab (or paste a copied file outside a text box) and it is read locally, sniffed (JSON, APDU trace, ASN.1/PEM, ISO 8583, known binary formats, BER-TLV hex/Base64, text) and opened in the best tab, with an "Open in" chooser to pick another.
+- **Recent inputs (optional, off by default)**: the History button in the header can remember the inputs of the last 20 actions (Convert, Decode, Compare, Format, Parse, Encode, file loads into the hex editor) in this browser's localStorage, with Restore and Delete per entry and Clear history. Inputs over 256 KB are skipped; the EMV crypto and Download tabs are never recorded (`public/history.js`).
 - **Accessibility**: keyboard-operable tabs (arrow keys, linkable `#tab` URLs), labelled controls, visible focus, WCAG AA contrast in light and dark mode.
 
 ## Run locally
@@ -103,6 +104,8 @@ Environment variables:
 | `PORT`           | `8080`     | Port to listen on                    |
 | `HOST`           | `0.0.0.0`  | Interface to bind                    |
 | `MAX_BODY_BYTES` | `10485760` | Largest accepted download body (10 MiB) |
+| `APP_VERSION`    | `dev`      | Release version shown in the page footer (set by the image build) |
+| `PUBLIC_DIR`     | `public/`  | Folder the frontend is served from |
 
 ## Run with Docker
 
@@ -135,6 +138,14 @@ Use a different port, or raise the download size limit:
 ```sh
 docker run --rm -p 127.0.0.1:3000:3000 -e PORT=3000 -e MAX_BODY_BYTES=52428800 dataformatconverter
 ```
+
+## Install as an app / offline
+
+The page is a Progressive Web App. After the first visit, a service worker (`public/sw.js`) keeps a copy of every app file, so the page opens and all tools work with no connection to the server. Browsers that support it offer to install it (for example *Install app* in Chrome or Edge's address bar, or *Add to Home Screen* on a phone). Only `Via the server` downloads need the server: while it is unreachable the Download tab says so, and `In the browser` downloads still work. An *Offline* badge shows when the device has no network.
+
+Updates: `server.js` builds a precache manifest (`/precache.json`: the release version and the SHA-256 of every file it serves) and stamps its build id into `sw.js`, so any changed file makes the browser install the new version. When it is ready, the page shows *A new version is available* with a *Reload* button; until then the installed version keeps running. The footer shows the running version. `sw.js`, `precache.json`, `manifest.webmanifest` and the other files are sent with `Cache-Control: no-cache`, and `/api/*` and `/healthz` always go to the server and are never cached.
+
+Service workers only run in a secure context: `http://localhost` / `http://127.0.0.1` (as in the Docker examples above) or HTTPS. Opened over plain HTTP from another device (for example `http://192.168.1.10:8080` on a LAN), the app works but can't be installed or used offline; put it behind an HTTPS reverse proxy for that.
 
 ## Continuous integration
 
@@ -169,6 +180,7 @@ docker buildx imagetools inspect ghcr.io/jaloonz/dataformatconverter:26.12.25 --
 - The page loads nothing from other origins and runs under a strict Content-Security-Policy (`script-src 'self'`, no inline code, `frame-ancestors 'none'`, `object-src 'none'`, `base-uri 'none'`).
 - `/api/download` only accepts requests from the app's own page (`Sec-Fetch-Site: same-origin`) or from non-browser clients such as curl. Other websites get `403`, so they can't push files to you through the app or tie up the server. Downloads are always `application/octet-stream` with `nosniff` and a `sandbox` CSP. Filenames are stripped of path separators, control characters and bidi overrides.
 - Request bodies are capped (`MAX_BODY_BYTES`, `413` when exceeded), slow clients time out, and parsers run in linear time on crafted input.
+- None of your input data is stored in the browser unless you turn on History (off by default). Then recent inputs are kept only in this browser's localStorage on this device and never sent anywhere; EMV crypto keys, PINs and data are never recorded (enforced by a deny-list in `public/history.js`), and turning History off deletes everything it stored.
 - Bind the container to `127.0.0.1` (as in the examples above) unless you want other devices on your network to reach it.
 
 ## API
@@ -231,7 +243,10 @@ Lengths are encoded in definite form (short form below 128 bytes, long form abov
 ## Project layout
 
 ```
-server.js            Node HTTP server (static files, /api/download, /healthz)
+server.js            Node HTTP server (static files, /api/download, /healthz, sw.js and precache.json)
+public/sw.js         Service worker (offline cache, updates); public/pwa.js registers it and shows the update banner
+public/manifest.webmanifest  Web app manifest (icons in public/icons/)
+tools/build-precache.js      Precache manifest generator (used by server.js and the image build)
 public/index.html    UI
 public/app.js        UI logic
 public/lib/codec.js  Conversion, TLV and JSON functions (shared by browser and server)
@@ -244,6 +259,7 @@ public/lib/dec-14443.js    ISO 14443-3/-4 frames and CRCs
 public/lib/dec-8583.js     ISO 8583 messages (MTI, bitmaps, data elements, DE 55 EMV data)
 public/lib/dec-asn1.js     ASN.1 BER/DER parser, PEM, X.509 / PKCS describer (ASN.1 tab: public/asn1.js)
 public/lib/diff.js         Byte diff (Myers O(ND) with limits, positional mode) (Compare tab: public/diff.js)
+public/history.js          Optional recent inputs history (localStorage, off by default)
 docs/DECODER-CONTRACT.md   How decoder modules plug into the core
 public/style.css     Styles (light and dark)
 Dockerfile           Multi-stage build (test, then distroless runtime)
