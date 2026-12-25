@@ -559,7 +559,7 @@
   ];
   function decTtq(bytes) {
     if (bytes.length !== 4) return err('TTQ must be 4 bytes');
-    return bm(bytes, TTQ_SPEC, { note: 'EMV Contactless Book C-3 Annex A (Visa)' });
+    return bm(bytes, TTQ_SPEC, { note: 'EMV Contactless Book A Table 5-4 (Entry Point copy) and Book C-3 Annex A (Visa); kernels may use 9F66 differently' });
   }
 
   const CTQ_SPEC = [
@@ -1214,6 +1214,113 @@
     return null;
   }
 
+
+
+  // User interface standard messages and statuses (EMV Contactless Book A 9.2, Table 9-5).
+  const UI_MESSAGES = {
+    0x03: 'Approved', 0x07: 'Not authorised', 0x09: 'Please enter your PIN', 0x0F: 'Processing error',
+    0x10: 'Remove card', 0x14: 'Welcome', 0x15: 'Present card', 0x16: 'Processing',
+    0x17: 'Card read OK, remove card', 0x18: 'Please insert or swipe card', 0x19: 'Please present one card only',
+    0x1A: 'Approved, please sign', 0x1B: 'Authorising, please wait', 0x1C: 'Insert, swipe or try another card',
+    0x1D: 'Please insert card', 0x1E: '[no message displayed]', 0xFF: 'N/A (no message)',
+  };
+  const UI_STATUS = { 0x00: 'Not ready', 0x01: 'Idle', 0x02: 'Ready to read', 0x03: 'Processing', 0x04: 'Card read successfully', 0x05: 'Processing error', 0xFF: 'N/A' };
+
+  // User Interface Request Data (Kernel 2 DF8116, 22 bytes); fields per Book A Table 7-1, layout per Book C-2.
+  function decUird(bytes) {
+    const H = function (b) { return U.hex([b]); };
+    if (bytes.length !== 22) return err('User Interface Request Data is 22 bytes (Kernel 2)');
+    const m = bytes[0];
+    const st = bytes[1];
+    const vq = bytes[13] >> 4;
+    const ch = [
+      U.field('Message Identifier', [m], H(m) + ': ' + (has(UI_MESSAGES, m) ? UI_MESSAGES[m] : 'not a Book A standard message'), has(UI_MESSAGES, m) ? undefined : { severity: 'warn' }),
+      U.field('Status', [st], H(st) + ': ' + (has(UI_STATUS, st) ? UI_STATUS[st] : 'unknown'), has(UI_STATUS, st) ? undefined : { severity: 'warn' }),
+      U.field('Hold Time', sub(bytes, 2, 5), (parseInt(U.bcd(sub(bytes, 2, 5)), 10) * 100) + ' ms', { note: 'n6, units of 100 ms' }),
+      U.field('Language Preference', sub(bytes, 5, 13), U.ascii(sub(bytes, 5, 13)).replace(/\0/g, '').replace(/\./g, '').trim() || 'none'),
+      U.field('Value Qualifier', [bytes[13]], vq === 1 ? 'Amount' : vq === 2 ? 'Balance' : vq === 0 ? 'None' : 'RFU'),
+      U.field('Value', sub(bytes, 14, 20), U.bcd(sub(bytes, 14, 20)).replace(/^0+(?=\d)/, ''), { note: 'n12' }),
+      U.field('Currency Code', sub(bytes, 20, 22), currencyText(U.bcd(sub(bytes, 20, 22)))),
+    ];
+    return { value: (has(UI_MESSAGES, m) ? UI_MESSAGES[m] : H(m)) + ' / ' + (has(UI_STATUS, st) ? UI_STATUS[st] : H(st)), children: ch, note: 'EMV Contactless Book A 7.1 and 9; layout from Book C-2' };
+  }
+
+  // ---------------------------------------------------------------- EMV Contactless Book B (Entry Point)
+
+  // Kernel Identifier-Terminal (96): bytes 1-3 as the Kernel Identifier, byte 4 Kernel 8 flags (Book B Table 3-7).
+  function decKernelIdTerminal(bytes) {
+    if (bytes.length !== 8) return err('Kernel Identifier-Terminal is 8 bytes (Book B Annex A)');
+    const k = decKernelId(sub(bytes, 0, 3));
+    const ch = [U.field('Kernel Identifier (bytes 1-3)', sub(bytes, 0, 3), k.value, { children: k.children })];
+    ch.push(U.bitmapField('Byte 4: Kernel 8 support', [bytes[3]], [[
+      { mask: 0x80, text: 'Kernel 8 supported by the reader' },
+      { mask: 0x40, text: 'Kernel 8 supported for this AID and transaction type' },
+      { mask: 0x3F, rfu: true },
+    ]], { note: 'Book B Table 3-7' }));
+    const rfu = sub(bytes, 4, 8);
+    ch.push(U.field('Bytes 5-8', rfu, rfu.some(function (b) { return b !== 0; }) ? 'RFU (should be 00)' : 'RFU', rfu.some(function (b) { return b !== 0; }) ? { severity: 'warn' } : undefined));
+    return { value: k.value + ((bytes[3] & 0x80) ? '; reader supports Kernel 8' : ''), children: ch, note: 'Kernel chosen by Entry Point for the transaction (Book B 3.3.x, Table 3-7)' };
+  }
+
+  const TERMINAL_CATEGORIES = { '0001': 'Transit gate', '0002': 'Loyalty' };
+  const POI_IDS = { '0001': 'Terminal Category', '0002': 'Transit Operator ID' };
+
+  // POI Information (8B): ID (2 bytes) L (1 byte) V entries; IDs are not BER-TLV tags (Book B Annex A.1).
+  function poiEntries(bytes, from) {
+    const ch = [];
+    let p = from || 0;
+    while (p < bytes.length) {
+      if (p + 3 > bytes.length) { ch.push(U.field('Trailing bytes', sub(bytes, p, bytes.length), null, err('Incomplete POI Information entry (ID L V)'))); break; }
+      const id = U.hex(sub(bytes, p, p + 2));
+      const l = bytes[p + 2];
+      const end = p + 3 + l;
+      if (end > bytes.length) { ch.push(U.field('POI ' + id, sub(bytes, p, bytes.length), null, err('Length ' + l + ' runs past the end'))); break; }
+      const v = sub(bytes, p + 3, end);
+      let value = U.hex(v);
+      let extra;
+      if (id === '0001') {
+        value = has(TERMINAL_CATEGORIES, U.hex(v)) ? U.hex(v) + ': ' + TERMINAL_CATEGORIES[U.hex(v)] : U.hex(v) + ': RFU';
+        if (l !== 2) extra = { severity: 'warn', note: 'Terminal Category is 2 bytes' };
+      } else if (id === '0002' && l !== 3) extra = { severity: 'warn', note: 'Transit Operator ID is 3 bytes' };
+      ch.push(U.field((has(POI_IDS, id) ? POI_IDS[id] : 'POI Information ID') + ' (' + id + ')', sub(bytes, p, end), value, extra));
+      p = end;
+    }
+    return ch;
+  }
+  function decPoiInfo(bytes) {
+    if (bytes.length > 64) return err('POI Information is at most 64 bytes');
+    const ch = poiEntries(bytes);
+    return { value: ch.length + ' entr' + (ch.length === 1 ? 'y' : 'ies'), children: ch, note: 'Book B Annex A.1; IDs assigned by EMVCo' };
+  }
+  function decTerminalCategories(bytes) {
+    if (bytes.length % 2) return err('Terminal Categories Supported List is a list of 2-byte categories');
+    const ch = [];
+    for (let p = 0; p < bytes.length; p += 2) {
+      const c = U.hex(sub(bytes, p, p + 2));
+      ch.push(U.field('Terminal Category ' + (p / 2 + 1), sub(bytes, p, p + 2), c + ': ' + (has(TERMINAL_CATEGORIES, c) ? TERMINAL_CATEGORIES[c] : 'RFU')));
+    }
+    return { value: ch.map(function (f) { return f.value.split(': ')[1]; }).join(', ') || 'empty', children: ch, note: 'Categories the card supports for SEND POI INFORMATION (Book B Table A-2)' };
+  }
+
+  // SDOL (9F3F) from an earlier SELECT PPSE response in the trace, for SEND POI INFORMATION.
+  function findInHistory(ctx, tag) {
+    const h = ctx && ctx.history;
+    if (!h) return null;
+    for (let i = h.length - 1; i >= 0; i--) {
+      const r = h[i] && h[i].response;
+      if (!r || r.length < 3) continue;
+      let nodes = null;
+      try { nodes = Codec.decodeTlv(r.subarray(0, r.length - 2)); } catch (e) { continue; }
+      const stack = nodes.slice();
+      while (stack.length) {
+        const n = stack.shift();
+        if (n.tag === tag) return Codec.hexToBytes(n.value);
+        if (n.children) Array.prototype.push.apply(stack, n.children);
+      }
+    }
+    return null;
+  }
+
   // ---------------------------------------------------------------- tag dictionary
 
   function T(name, format, source, decode, extra) {
@@ -1327,7 +1434,11 @@
     '9F26': T('Application Cryptogram', 'b', B3),
     '9F27': T('Cryptogram Information Data', 'b', B3, decCid),
     '9F29': T('Extended Selection', 'b', BB),
-    '9F2A': T('Kernel Identifier', 'b', BB, decKernelId),
+    '9F2A': T('Kernel Identifier', 'b', BB, function (b) { return b.length === 2 ? err('Kernel Identifier is 1 or 3-8 bytes, never 2 (Book B Table 3-5)') : decKernelId(b); }),
+    '96': T('Kernel Identifier-Terminal', 'b', BB, decKernelIdTerminal),
+    '8B': T('POI Information', 'b', BB, decPoiInfo),
+    '9F3E': T('Terminal Categories Supported List', 'b', BB, decTerminalCategories),
+    '9F3F': T('Selection Data Object List (SDOL)', 'b', BB, decDol),
     '9F2D': T('ICC PIN Encipherment Public Key Certificate', 'b', B3),
     '9F2E': T('ICC PIN Encipherment Public Key Exponent', 'b', B3),
     '9F2F': T('ICC PIN Encipherment Public Key Remainder', 'b', B3),
@@ -1418,7 +1529,7 @@
     'DF8110': T('Proceed To First Write Flag', 'b', C2), 'DF8111': T('PDOL Related Data', 'b', C2),
     'DF8112': T('Tags To Read', 'b', C2, decTagList), 'DF8113': T('DRDOL Related Data', 'b', C2),
     'DF8114': T('Reference Control Parameter', 'b', C2), 'DF8115': T('Error Indication', 'b', C2),
-    'DF8116': T('User Interface Request Data', 'b', C2), 'DF8117': T('Card Data Input Capability', 'b', C2),
+    'DF8116': T('User Interface Request Data', 'b', C2, decUird), 'DF8117': T('Card Data Input Capability', 'b', C2),
     'DF8118': T('CVM Capability - CVM Required', 'b', C2), 'DF8119': T('CVM Capability - No CVM Required', 'b', C2),
     'DF811A': T('Default UDOL', 'b', C2, decDol), 'DF811B': T('Kernel Configuration', 'b', C2),
     'DF811C': T('Max Lifetime of Torn Transaction Log Record', 'b', C2, decBinNum), 'DF811D': T('Max Number of Torn Transaction Log Records', 'b', C2, decBinNum),
@@ -1626,6 +1737,37 @@
       },
       decodeResponse: function (data, sw, cmd, ctx) { return data && data.length ? describeTlv(ctx, data) : null; },
       statusWords: { '6A88': 'Referenced data (data object) not found', '6A81': 'Function not supported' },
+    },
+    {
+      ins: 0x1A, cla: 'proprietary', name: 'SEND POI INFORMATION', source: 'EMV Contactless Book B Annex C.1',
+      match: function (cmd) { return cmd.cla === 0x80 ? 2 : 0; },
+      decode: function (cmd, ctx) {
+        const f = expectZero(cmd);
+        const d = cmd.data || new Uint8Array(0);
+        let nodes = null;
+        try { nodes = Codec.decodeTlv(d); } catch (e) { /* handled below */ }
+        if (!nodes || !nodes.length || nodes[0].tag !== '83') {
+          f.push(U.field('Data', d, null, err('Data must be Command Template 83 (SDOL related data, then POI Information)')));
+          return f;
+        }
+        const v = Codec.hexToBytes(nodes[0].value);
+        const sdol = findInHistory(ctx, '9F3F');
+        const ch = [];
+        let used = 0;
+        if (sdol) {
+          const need = parseDol(sdol).items.reduce(function (a, e) { return a + (e.length || 0); }, 0);
+          used = Math.min(need, v.length);
+          ch.push(U.field('SDOL related data', sub(v, 0, used), used + ' bytes', { children: splitDolData(sdol, sub(v, 0, used), ctx), note: 'Values requested by the card in SDOL (9F3F)' }));
+        }
+        if (used < v.length) {
+          const rest = sub(v, used, v.length);
+          ch.push(U.field('POI Information data objects', rest, null, { children: poiEntries(rest), note: sdol ? 'ID L V entries after the SDOL data' : 'ID L V entries (no SDOL seen in the trace: if the card sent one, its data comes first)' }));
+        }
+        f.push(U.field('Command Template', v, v.length + ' bytes', { tag: '83', children: ch }));
+        return f;
+      },
+      decodeResponse: function (data, sw, cmd, ctx) { return data && data.length ? describeTlv(ctx, data) : null; },
+      statusWords: { '9000': 'Card returned its (possibly changed) list of applications as an FCI' },
     },
     {
       ins: 0xA8, cla: 'proprietary', name: 'GET PROCESSING OPTIONS', source: 'EMV Book 3 6.5.8',

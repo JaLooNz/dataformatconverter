@@ -24,6 +24,7 @@ First versioned release. Everything runs in the browser; the server only serves 
 - EMV Contactless Kernel 8 (Book C-8 v1.2): its data objects, bit layouts and commands. Tags that Kernel 8 codes differently (AIP, TVR, Terminal Capabilities, Terminal Risk Management Data) follow the kernel detected in the trace or data, or chosen in the TLV tab; otherwise an "In Kernel 8" note gives the alternative.
 - ISO 8583 messages: headers, TPDU, MTI, bitmaps, all 128 data elements, and DE 55 as an EMV tree.
 - BER-TLV decoder and encoder.
+- EMV Contactless Book B (Entry Point): Kernel Identifier-Terminal (96), POI Information (8B), Terminal Categories Supported List (9F3E), SDOL (9F3F) and the SEND POI INFORMATION command; Book A user interface messages and statuses in User Interface Request Data (DF8116).
 - ASN.1 / DER: certificates, CSRs, CRLs and keys, with fingerprints and expiry warnings.
 - Structure tab: 76 binary formats through Kaitai Struct, parsed in a Web Worker.
 - Every decoded field is linked to its bytes in the hex view.
