@@ -13,6 +13,13 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
+  // Remove every trailing occurrence of a single character in linear time.
+  function trimTrailing(str, ch) {
+    let end = str.length;
+    while (end > 0 && str[end - 1] === ch) end--;
+    return end === str.length ? str : str.slice(0, end);
+  }
+
   // ---------- Hex ----------
   function cleanHex(str) {
     // Accept "0x" prefixes, spaces, colons, commas, dashes and newlines.
@@ -65,7 +72,8 @@
   })();
 
   function base64ToBytes(str) {
-    let s = String(str).replace(/\s/g, '').replace(/=+$/, '');
+    // Strip padding with a loop: a /=+$/ regex is quadratic on input like 'A====...=!'
+    let s = trimTrailing(String(str).replace(/\s/g, ''), '=');
     if (!/^[A-Za-z0-9+/\-_]*$/.test(s)) throw new Error('Invalid Base64 characters');
     if (s.length % 4 === 1) throw new Error('Invalid Base64 length');
     const out = new Uint8Array(Math.floor((s.length * 3) / 4));
@@ -94,7 +102,7 @@
       out += i + 1 < bytes.length ? B64[(n >> 6) & 63] : '=';
       out += i + 2 < bytes.length ? B64[n & 63] : '=';
     }
-    if (urlSafe) out = out.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    if (urlSafe) out = trimTrailing(out.replace(/\+/g, '-').replace(/\//g, '_'), '=');
     return out;
   }
 
@@ -163,7 +171,7 @@
     let exp = (m[4] ? parseInt(m[4], 10) : 0) - (m[3] || '').length;
     digits = digits.replace(/^0+/, '');
     if (!digits) return '0';
-    const trail = /0*$/.exec(digits)[0].length;
+    const trail = digits.length - trimTrailing(digits, '0').length;
     if (trail) { digits = digits.slice(0, digits.length - trail); exp += trail; }
     return m[1] + digits + 'e' + exp;
   }
@@ -449,7 +457,7 @@
     const hex = cleanHex(s);
     if (/^[0-9a-fA-F]+$/.test(hex) && hex.length % 2 === 0) return 'hex';
     const b64 = s.replace(/\s/g, '');
-    if (/^[A-Za-z0-9+/\-_]+={0,2}$/.test(b64) && b64.replace(/=+$/, '').length % 4 !== 1) return 'base64';
+    if (/^[A-Za-z0-9+/\-_]+={0,2}$/.test(b64) && trimTrailing(b64, '=').length % 4 !== 1) return 'base64';
     return 'text';
   }
 
@@ -677,7 +685,7 @@
   }
 
   return {
-    cleanHex, hexToBytes, bytesToHex,
+    cleanHex, hexToBytes, bytesToHex, trimTrailing,
     binaryToBytes, bytesToBinary,
     base64ToBytes, bytesToBase64,
     textToBytes, bytesToText, isValidUtf8,

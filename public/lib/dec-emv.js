@@ -806,7 +806,7 @@
   }
 
   function decTrack2(bytes) {
-    const s = U.bcd(bytes).replace(/F+$/, '');
+    const s = U.trimTrailing(U.bcd(bytes), 'F');
     const i = s.indexOf('D');
     if (i < 0) return err('No field separator D found in Track 2 Equivalent Data', { value: s });
     const pan = s.slice(0, i);

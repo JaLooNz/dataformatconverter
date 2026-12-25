@@ -726,6 +726,17 @@
     return Codec.toBytes(input, fmt === 'binary' || fmt === 'base64' ? fmt : 'hex');
   }
 
+  // Trace detection: test each line separately (a multiline /^\s*.../m regex is quadratic on whitespace-heavy input).
+  const TRACE_LINE_RE = /^(>|<|-?>|<-?|c-?apdu|r-?apdu|tx|rx|cmd|rsp|command|response)/i;
+  function looksLikeTrace(input) {
+    const lines = input.split('\n');
+    if (lines.length < 2) return false;
+    for (let i = 0; i < lines.length && i < 10000; i++) {
+      if (TRACE_LINE_RE.test(lines[i].trimStart())) return true;
+    }
+    return false;
+  }
+
   function runApdu() {
     apduView.clear();
     if (!decoder) { apduView.error('Decoder failed to load.'); return; }
@@ -740,7 +751,7 @@
         const tag = Codec.cleanHex($('apduTag').value).toUpperCase();
         if (!tag) throw new Error('Enter the tag of the data element');
         fields = [decoder.describeElement(tag, textOf(input))];
-      } else if (mode === 'auto' && /^\s*(>|<|-?>|<-?|c-?apdu|r-?apdu|tx|rx|cmd|rsp|command|response)/im.test(input) && input.split(/\n/).length > 1) {
+      } else if (mode === 'auto' && looksLikeTrace(input)) {
         fields = decoder.decodeTrace(input);
       } else {
         const bytes = textOf(input);

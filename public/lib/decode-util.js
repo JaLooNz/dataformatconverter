@@ -21,6 +21,13 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
+  // Remove trailing occurrences of one character in linear time (no /X+$/ regex).
+  function trimTrailing(str, ch) {
+    let end = str.length;
+    while (end > 0 && str[end - 1] === ch) end--;
+    return str.slice(0, end);
+  }
+
   function hex(bytes) {
     let s = '';
     for (let i = 0; i < bytes.length; i++) s += bytes[i].toString(16).padStart(2, '0').toUpperCase();
@@ -103,7 +110,7 @@
 
   // Compressed numeric (cn): digits left aligned, padded with F.
   function cn(bytes) {
-    return bcd(bytes).replace(/F+$/, '');
+    return trimTrailing(bcd(bytes), 'F');
   }
 
   function ascii(bytes) {
@@ -154,5 +161,5 @@
     return best;
   }
 
-  return { hex, hexByte, field, pattern, bitmap, bitmapField, bcd, cn, ascii, isPrintable, uint, bcdDate, matchPattern };
+  return { trimTrailing, hex, hexByte, field, pattern, bitmap, bitmapField, bcd, cn, ascii, isPrintable, uint, bcdDate, matchPattern };
 });

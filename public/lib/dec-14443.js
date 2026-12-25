@@ -93,7 +93,7 @@
   // Elementary time unit 256 x 16 / fc, fc = 13.56 MHz, ~302.06 us
   const FWT_UNIT_US = (256 * 16) / 13.56;
   function fmtUs(us) {
-    if (us >= 1000) return (us / 1000).toFixed(us >= 100000 ? 0 : 2).replace(/\.?0+$/, '') + ' ms';
+    if (us >= 1000) return (us / 1000).toFixed(us >= 100000 ? 0 : 2).replace(/\.0+$|(\.\d*?)0+$/, '$1') + ' ms';
     return us.toFixed(1) + ' \u00b5s';
   }
 

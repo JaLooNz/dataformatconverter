@@ -37,7 +37,9 @@ const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
   'X-Frame-Options': 'DENY',
-  'Content-Security-Policy': "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'",
+  'Content-Security-Policy': "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Resource-Policy': 'same-origin',
 };
 
 function send(res, status, body, headers) {
@@ -112,7 +114,10 @@ function readBody(req) {
 
 // Keep filenames safe for the Content-Disposition header.
 function sanitizeFilename(name) {
-  let n = String(name || '').replace(/[\/\\]/g, '_').replace(/[\x00-\x1f\x7f"]/g, '').trim();
+  // Drop path separators, control characters, quotes and bidi/zero-width controls
+  // (e.g. U+202E can disguise "gpj.exe" as "exe.jpg").
+  let n = String(name || '').replace(/[\/\\]/g, '_')
+    .replace(/[\x00-\x1f\x7f"\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, '').trim();
   if (!n || n === '.' || n === '..') n = 'data.bin';
   return n.slice(0, 200);
 }
@@ -172,7 +177,36 @@ function pickParams(target, source) {
  *   - anything else: raw bytes are echoed back
  * Response: application/octet-stream with Content-Disposition.
  */
+/*
+ * Only the app's own page (or a non-browser client such as curl) may use the
+ * download endpoint. Browsers send Sec-Fetch-Site and/or Origin with form posts;
+ * anything other than same-origin is refused, so other websites cannot make the
+ * browser fetch files from this app or tie up the server.
+ */
+function isCrossSite(req) {
+  // Modern browsers always send Sec-Fetch-Site; trust it when present. (With
+  // Referrer-Policy: no-referrer the page's own form posts carry Origin: null.)
+  const site = req.headers['sec-fetch-site'];
+  if (site) return site !== 'same-origin' && site !== 'none';
+  // Older browsers: fall back to Origin.
+  const origin = req.headers.origin;
+  if (origin) {
+    if (origin === 'null') return true;
+    let host;
+    try { host = new URL(origin).host; } catch (e) { return true; }
+    if (host.toLowerCase() !== String(req.headers.host || '').toLowerCase()) return true;
+  }
+  return false;
+}
+
 async function handleDownload(req, res, url) {
+  if (isCrossSite(req)) {
+    req.resume();
+    return send(res, 403, JSON.stringify({ error: 'Cross-site requests are not allowed' }), {
+      'Content-Type': 'application/json; charset=utf-8',
+      Connection: 'close',
+    });
+  }
   const raw = await readBody(req);
   const ctype = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
   const params = pickParams(null, url.searchParams);
@@ -203,6 +237,8 @@ async function handleDownload(req, res, url) {
     'Content-Length': String(payload.length),
     'Content-Disposition': contentDisposition(disposition, filename),
     'Cache-Control': 'no-store',
+    // If a browser ever renders the file, keep it in an opaque sandbox.
+    'Content-Security-Policy': "sandbox; default-src 'none'",
   });
 }
 
