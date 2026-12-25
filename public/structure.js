@@ -364,7 +364,7 @@
   }, true);
 
   AppBuffer.onChange((u8, source) => {
-    if (source === 'file') filename = lastConvertFile;
+    if (source === 'file') filename = (AppBuffer.name && AppBuffer.name()) || lastConvertFile;
     else if (source !== 'structure') filename = '';
     stale = true;
     if (isActive()) {

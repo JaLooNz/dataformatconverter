@@ -52,7 +52,9 @@ Input formats are detected automatically, or you can choose one by hand. When sh
 | Contactless | ISO/IEC 14443-3/-4 | ATQA, SAK, UID (manufacturer), REQA/WUPA/HLTA, ANTICOLLISION/SELECT (BCC), RATS, ATS (FSC, bit rates, FWT/SFGT), PPS, I/R/S blocks with the inner APDU, Type B REQB/ATQB/ATTRIB, CRC_A/CRC_B |
 | File formats | Kaitai Struct format library | Auto-detected by magic bytes and parsed into named fields with byte ranges |
 | Payments messaging | ISO 8583:1987 | Primary/secondary bitmaps to the list of data elements present |
+| ISO 8583 messages | ISO 8583:1987 (1993 tertiary bitmap) | Whole messages: length header (none, 2-byte binary, 4 ASCII digits), TPDU, MTI (version, class, function, origin), bitmaps, all 128 data elements in binary/BCD or ASCII encoding (LLVAR/LLLVAR, odd-length padding); PAN (Luhn), processing code, amounts with the DE 49 currency exponent, dates, POS entry mode, Track 2, response code, card acceptor name/location, DE 54 additional amounts, DE 55 ICC data as a full EMV TLV tree, PIN block, MAC |
 | BER-TLV | ISO/IEC 8825-1 | Multi-byte tags, short/long/indefinite lengths, constructed tags, 00 (or FF) padding |
+| ASN.1 / certificates and keys | ITU-T X.690 (BER/DER), RFC 5280, RFC 2986, RFC 5208/5958, RFC 8017, RFC 5915, RFC 5652, RFC 7292 | ASN.1 tab: PEM (several blocks), Base64 or hex input; every BER/DER element with tag class and number, definite/indefinite lengths, encapsulated DER inside BIT/OCTET STRINGs, INTEGER (decimal), OID (dotted + name), strings, UTCTime/GeneralizedTime; DER rule warnings. X.509 certificates (issuer/subject DN, validity with expiry check, key type and size, basicConstraints, keyUsage, extKeyUsage, subjectAltName, SKI/AKI, AIA, CRL DP, policies; SHA-1/SHA-256 fingerprints), CSRs, PKCS#8 / PKCS#1 / SEC1 private keys, SubjectPublicKeyInfo, CRLs, PKCS#7/CMS and PKCS#12 containers |
 
 Where a meaning is payment-scheme proprietary or edition-dependent, it is labelled RFU or proprietary instead of guessed. Treat the output as an aid, not a certified reference.
 
@@ -62,11 +64,13 @@ Where a meaning is payment-scheme proprietary or edition-dependent, it is labell
 - **Hex editor**: offset, hex and ASCII columns; overwrite and insert modes, undo/redo, go-to-offset, paging for large buffers. Edits flow back to the Convert tab.
 - **APDU / Card**: the decoders above, with auto-detect (it lists the alternatives), a decoder picker, single data elements by tag, and built-in examples.
 - **Structure**: identifies file formats by their magic bytes and parses them into a field tree using [Kaitai Struct](https://kaitai.io/) specs (76 formats: images, archives, executables, file systems, media, network captures, fonts and more). Parsing runs offline in a Web Worker with time and size limits. See [public/lib/kaitai/README.md](public/lib/kaitai/README.md) for the format list and licensing.
-- **Byte highlighting**: in the APDU / Card, TLV and Structure tabs, clicking a decoded field highlights its bytes in a hex pane, and hovering a byte shows the field it belongs to.
+- **ASN.1**: certificate, key, CSR and CRL viewer for PEM / DER / BER (`public/lib/dec-asn1.js`), with a summary line ("X.509 v3 certificate, RSA 2048, CN=example.com, expires …"), fingerprints, DER strictness warnings and a field tree linked to a hex pane. Malformed input is reported, not thrown; nesting depth and element count are capped.
+- **Byte highlighting**: in the APDU / Card, TLV, Structure and ASN.1 tabs, clicking a decoded field highlights its bytes in a hex pane, and hovering a byte shows the field it belongs to.
 - **TLV**: BER-TLV decoder with tag names and interpretation, and an encoder that builds TLV from a JSON structure.
 - **JSON**: format (2 spaces, 4 spaces or tab), minify and validate, with line/column errors.
 - **Download**: by default the file is built in the browser (Blob), so there's no size limit and nothing is uploaded. Use attachment to save it, or inline to open it in a new tab as a safe type (text, JSON, PDF, images, audio, video). Alternatively, the server mode posts the bytes to `/api/download`, which returns `application/octet-stream` with `Content-Disposition: inline` or `attachment`. That endpoint is also what curl and scripts use.
 - **Hex editor tools**: select a byte range (Shift+click, drag, Shift+arrows), copy it as hex, a C/Java/Python array, Base64 or a hexdump, and paste hex. It also computes checksums and hashes (XOR/LRC, CRC-8/16/32/32C, CRC_A/CRC_B, Adler-32, MD5, SHA-1/256/384/512) and shows a data inspector (signed/unsigned integers and floats in little or big endian, BCD, dates, GUID).
+- **Drop or paste a file anywhere**: drag a file onto any tab (or paste a copied file outside a text box) and it is read locally, sniffed (JSON, APDU trace, ASN.1/PEM, ISO 8583, known binary formats, BER-TLV hex/Base64, text) and opened in the best tab, with an "Open in" chooser to pick another.
 - **Accessibility**: keyboard-operable tabs (arrow keys, linkable `#tab` URLs), labelled controls, visible focus, WCAG AA contrast in light and dark mode.
 
 ## Run locally
@@ -121,7 +125,14 @@ docker run --rm -p 127.0.0.1:3000:3000 -e PORT=3000 -e MAX_BODY_BYTES=52428800 d
 
 ## Continuous integration
 
-`.github/workflows/docker.yml` runs the tests, then builds a multi-arch image and pushes it to:
+`.github/workflows/docker.yml` runs the unit tests and, in parallel, browser and accessibility tests (`test/e2e`, [Playwright](https://playwright.dev/) on Chromium with [axe-core](https://github.com/dequelabs/axe-core)). The browser tests open every tab, exercise each tool, check downloads and the cross-site `403`, and fail on any console error, CSP violation, request to another origin, or serious / critical accessibility violation in light or dark mode; on failure the HTML report is uploaded as the `playwright-report` artifact. Playwright and axe are dev dependencies only: the app and the image still have no npm dependencies. To run them locally:
+
+```sh
+npm ci && npx playwright install --with-deps chromium
+npm run test:e2e
+```
+
+When both pass, the workflow builds a multi-arch image and pushes it to:
 
 - **GitHub Container Registry**: `ghcr.io/jaloonz/dataformatconverter`. This uses the built-in `GITHUB_TOKEN`, so no setup is needed.
 - **Docker Hub**: `docker.io/<DOCKERHUB_USERNAME>/dataformatconverter`. Add the repository secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` (a Docker Hub access token) under *Settings → Secrets and variables → Actions*. Until they exist, this push is skipped and the ghcr.io push still runs.
@@ -206,6 +217,8 @@ public/lib/dec-core.js     ISO 7816-3/-4 core: APDU parsing, status words, ATR, 
 public/lib/dec-emv.js      EMV data elements, bitmaps and commands
 public/lib/dec-gp.js       GlobalPlatform commands and data objects
 public/lib/dec-14443.js    ISO 14443-3/-4 frames and CRCs
+public/lib/dec-8583.js     ISO 8583 messages (MTI, bitmaps, data elements, DE 55 EMV data)
+public/lib/dec-asn1.js     ASN.1 BER/DER parser, PEM, X.509 / PKCS describer (ASN.1 tab: public/asn1.js)
 docs/DECODER-CONTRACT.md   How decoder modules plug into the core
 public/style.css     Styles (light and dark)
 Dockerfile           Multi-stage build (test, then distroless runtime)

@@ -360,3 +360,40 @@ textarea:focus-visible, input:not([type=checkbox]):focus-visible, select:focus-v
 .dl-mode { border: 1px solid var(--border); border-radius: 6px; padding: 6px 12px 8px; margin: 6px 0 8px; }
 .dl-mode legend { font-size: 12px; color: var(--muted); padding: 0 4px; }
 .dl-mode label { display: flex; gap: 6px; align-items: baseline; margin: 3px 0; }
+
+/* Drop or paste a file on any tab (drop.js): full-page overlay while dragging,
+   and the "Open in" bar under the status line after a file was opened. */
+.drop-overlay {
+  position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center;
+  background: rgba(20, 40, 90, 0.35); pointer-events: none; transition: opacity 0.15s ease;
+}
+.drop-overlay[hidden] { display: none; }
+.drop-box {
+  background: var(--panel); color: var(--text); border: 3px dashed var(--accent); border-radius: 12px;
+  padding: 28px 40px; max-width: 32rem; text-align: center; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.25);
+}
+.drop-title { font-size: 1.4rem; font-weight: 600; margin: 0 0 6px; }
+.drop-sub { margin: 0; color: var(--muted); }
+.drop-bar {
+  display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin: 0 0 10px; padding: 6px 10px;
+  border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 6px; background: var(--panel);
+}
+.drop-bar[hidden] { display: none; }
+.drop-msg { flex: 1 1 22rem; min-width: 0; overflow-wrap: anywhere; }
+.drop-choose { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.drop-choose-label { color: var(--muted); margin-right: 2px; }
+.drop-pick { padding: 2px 10px; }
+.drop-pick[aria-pressed="true"] { border-color: var(--accent); background: var(--sel); font-weight: 600; }
+.drop-close { padding: 2px 10px; }
+@media (prefers-reduced-motion: reduce) { .drop-overlay { transition: none; } }
+
+/* ---- ASN.1 tab (asn1.js): summary line and certificate fingerprints ---- */
+.asn1-summary { margin: 8px 0 4px; font-weight: 600; overflow-wrap: anywhere; }
+.asn1-summary:empty { margin: 0; }
+.asn1-prints { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; margin: 4px 0 8px; font-size: 13px; }
+.asn1-prints dt { color: var(--muted); }
+.asn1-prints dd { margin: 0; overflow-wrap: anywhere; }
+.asn1-prints code { font-family: var(--mono); }
+
+/* ---- Target size (WCAG 2.2 2.5.8): inspector endianness radios ---- */
+input[name="heEndian"] { width: 1.5rem; height: 1.5rem; margin: 0 .25rem 0 0; vertical-align: middle; }

@@ -109,6 +109,7 @@
   let inputDetached = false; // buffer too large for #input: the box is empty on purpose
   let inputEdited = false; // user typed in #input since the last sync / convert
   let bufferLabel = ''; // e.g. "Loaded file.bin"
+  let bufferName = ''; // name of the loaded file ('' when the buffer came from elsewhere)
   const DEFAULT_PLACEHOLDER = $('input').placeholder;
 
   // source: 'input' (parsed from #input), 'file', 'editor', 'tlv'
@@ -121,10 +122,11 @@
       inputDetached = false;
       inputEdited = false;
       bufferLabel = '';
+      bufferName = '';
       setInputNote('');
     } else {
       inputStale = true;
-      if (source !== 'file') bufferLabel = '';
+      if (source !== 'file') { bufferLabel = ''; bufferName = ''; }
     }
     if (source !== 'editor') clearHistory();
     if (activeTab() === 'convert') showConvert();
@@ -142,6 +144,7 @@
   const bufferListeners = new Set();
   window.AppBuffer = {
     get: () => bytes,
+    name: () => bufferName, // file name of the buffer, when it was loaded from a file
     // Same path as a file load or TLV encode: views are marked dirty and the Convert input
     // is rewritten from the buffer (when small) the next time it is shown.
     set(u8, source) {
@@ -429,14 +432,21 @@
   $('hexSpaced').addEventListener('change', () => scheduleRender(['outHex']));
   $('b64Url').addEventListener('change', () => scheduleRender(['outB64']));
 
+  // A file's bytes become the working buffer (file input, drop.js drag/drop/paste).
+  function loadFileBytes(u8, name) {
+    name = String(name || 'data.bin');
+    $('dlName').value = name;
+    bufferLabel = 'Loaded ' + name;
+    bufferName = name;
+    setBytes(u8, 'file');
+  }
+
   $('fileInput').addEventListener('change', (e) => {
     const f = e.target.files[0];
     if (!f) return;
     const reader = new FileReader();
     reader.onload = () => {
-      $('dlName').value = f.name;
-      bufferLabel = 'Loaded ' + f.name;
-      setBytes(new Uint8Array(reader.result), 'file');
+      loadFileBytes(new Uint8Array(reader.result), f.name);
       status('Loaded ' + f.name + ' (' + plural(bytes.length, 'byte') + ')');
     };
     reader.onerror = () => status('Could not read ' + f.name, true);
@@ -1227,6 +1237,12 @@
     ['Terminal Capabilities (tag 9F33)', 'element', 'E0F8C8', '9F33'],
     ['Track 2 Equivalent Data (tag 57)', 'element', '4761739001010010D22122011143804400000F', '57'],
     ['ISO 8583 bitmap', 'emv:iso8583-bitmap', '7234054128C28805'],
+    ['ISO 8583 0100 authorization request (binary/BCD, TPDU, DE 55 EMV data)', 'iso8583:message',
+      '00EE60000100000100723C068020E082001647617390010100100000000000000010001225103000123456103000122525120051000100374761739001010010D25122011143804400000F5445524D303030314D45524348414E543030303030303141434D452053544F5245202020202020202020202020202020504152495320202020202020204652097800989F26081234567890ABCDEF9F2701809F10120110A00003220000000000000000000000FF9F370412345678950500000480009A032412259C01005F2A020978820239009F1A0202509F02060000000010009F360200019F3303E0F8C89F3403420300'],
+    ['ISO 8583 0200 financial request (ASCII, 4-digit length header)', 'iso8583:message',
+      '3032303430323030373233433434383130384530383430303136353431333333303038393031303433343030313030303030303030303030323535303132323531343330313530303030343231343330313531323235323731323534313130323130303036313233343536343336353132303030303432504F53303030343253484F503030303030303030303432434F524E45522047524F4345525920202020202020202020204E455720594F524B202020202055533834303032303130303138343043303030303030303030353030'],
+    ['ISO 8583 0110 authorization response (DE 39, DE 55 issuer data, MAC)', 'iso8583:message',
+      '0110722000000E808201164761739001010010000000000000001000122510300112345634333635313031323334353641314232433330305445524D3030303109780036910A1122334455667788303072169F180411223344860D842400000811223344556677880102030405060708'],
     ['Response with status word only', 'response', '63C2'],
   ];
 
@@ -1710,6 +1726,50 @@
   document.querySelectorAll('input[name="dlMode"]').forEach((r) => r.addEventListener('change', updateDlInfo));
   $('dlDisp').addEventListener('change', updateDlInfo);
   updateDlInfo();
+
+  // Hooks for other scripts (drop.js): load data into a tab without simulating
+  // DOM events. Every load* also makes the bytes the shared working buffer.
+  window.AppPanels = {
+    showTab: (name) => showTab(name, { hash: 'push' }),
+    activeTab,
+    status,
+    looksLikeTrace,
+    bestByteFormat,
+    loadFile: loadFileBytes,
+    convert: { load(u8, name) { loadFileBytes(u8, name); showTab('convert', { hash: 'push' }); } },
+    hexeditor: {
+      load(u8, name) {
+        loadFileBytes(u8, name);
+        showTab('hexeditor', { hash: 'push' });
+        select(0, true);
+      },
+    },
+    structure: { load(u8, name) { loadFileBytes(u8, name); showTab('structure', { hash: 'push' }); } },
+    json: {
+      load(text) {
+        showTab('json', { hash: 'push' });
+        $('jsonText').value = text;
+        jsonAction((s) => { JSON.parse(s); return s; }, 'Valid JSON');
+      },
+    },
+    // mode: an APDU decoder id ('auto', 'trace', 'module:id', ...)
+    apdu: {
+      load(text, mode) {
+        showTab('apdu', { hash: 'push' });
+        $('apduInput').value = text;
+        if (decoder) { setApduMode(mode || 'auto'); runApdu(); }
+      },
+    },
+    // fmt: 'auto' | 'hex' | 'base64' | 'binary'
+    tlv: {
+      load(text, fmt) {
+        showTab('tlv', { hash: 'push' });
+        $('tlvInput').value = text;
+        $('tlvInFormat').value = fmt || 'auto';
+        $('tlvDecodeBtn').click();
+      },
+    },
+  };
 
   scheduleRender();
   // Restore the tab named in the URL (after all state above is initialised).

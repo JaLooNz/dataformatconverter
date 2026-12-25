@@ -17,6 +17,7 @@
       <button class="tab" data-tab="apdu" role="tab" id="tabbtn-apdu" aria-controls="tab-apdu" aria-selected="false" tabindex="-1">APDU / Card</button>
       <button class="tab" data-tab="tlv" role="tab" id="tabbtn-tlv" aria-controls="tab-tlv" aria-selected="false" tabindex="-1">TLV</button>
       <button class="tab" data-tab="structure" role="tab" id="tabbtn-structure" aria-controls="tab-structure" aria-selected="false" tabindex="-1">Structure</button>
+      <button class="tab" data-tab="asn1" role="tab" id="tabbtn-asn1" aria-controls="tab-asn1" aria-selected="false" tabindex="-1">ASN.1</button>
       <button class="tab" data-tab="json" role="tab" id="tabbtn-json" aria-controls="tab-json" aria-selected="false" tabindex="-1">JSON</button>
       <button class="tab" data-tab="download" role="tab" id="tabbtn-download" aria-controls="tab-download" aria-selected="false" tabindex="-1">Download</button>
     </nav>
@@ -271,6 +272,40 @@
       <p class="muted">Identifies the format of the current buffer (the Convert tab / hex editor bytes) by its signature and parses it into fields with byte ranges, using Kaitai Struct (kaitai.io) format specifications from kaitai_struct_formats (permissively licensed ones only; see <code>public/lib/kaitai/LICENSES.md</code>). Everything runs locally in the browser.</p>
     </section>
 
+    <!-- ASN.1: certificates, keys, CSRs, CRLs (BER / DER / PEM) -->
+    <section id="tab-asn1" class="panel" role="tabpanel" aria-labelledby="tabbtn-asn1" tabindex="0">
+      <h2 class="visually-hidden">ASN.1 / certificates and keys</h2>
+      <div class="row">
+        <button id="asn1Decode" class="primary">Decode</button>
+        <label class="file-btn">Load file<input type="file" id="asn1File" class="visually-hidden" accept=".pem,.crt,.cer,.der,.csr,.req,.key,.p8,.pk8,.crl,.p7b,.p7c,.p7s,.p12,.pfx,.pub,.txt,application/pkix-cert,application/x-x509-ca-cert"></label>
+        <label>Example
+          <select id="asn1Example">
+            <option value="">Choose...</option>
+          </select>
+        </label>
+        <button id="asn1FromBuffer" title="Decode the current buffer (Convert tab / hex editor bytes)">Use buffer</button>
+        <label class="muted"><input type="checkbox" id="asn1ShowBytes" checked> show bytes</label>
+      </div>
+      <textarea id="asn1Input" aria-label="PEM, Base64 or hex input" aria-describedby="asn1Error" spellcheck="false" placeholder="Paste a PEM certificate, key, CSR or CRL (-----BEGIN ...-----), or DER as Base64 or hex"></textarea>
+      <p id="asn1Error" class="field-error" role="alert"></p>
+      <p id="asn1Note" class="muted" hidden></p>
+      <div id="asn1BlocksRow" class="row" hidden>
+        <label>PEM block <select id="asn1Block"></select></label>
+      </div>
+      <p id="asn1Summary" class="asn1-summary" aria-live="polite"></p>
+      <dl id="asn1Prints" class="asn1-prints" hidden></dl>
+      <div id="asn1Issues" class="st-errors"></div>
+      <div id="asn1View" class="decode-view" hidden>
+        <div id="asn1Tree" class="field-tree"></div>
+        <aside id="asn1HexPane" class="hex-pane" aria-label="Bytes of the DER data">
+          <p id="asn1HexCap" class="hex-cap muted"></p>
+          <div id="asn1Hex" class="hexview-host"></div>
+          <p id="asn1HexStatus" class="hex-status muted" aria-live="polite"></p>
+        </aside>
+      </div>
+      <p class="muted">Decodes ASN.1 BER / DER: X.509 certificates, CSRs (PKCS#10), private keys (PKCS#8, PKCS#1, SEC1), public keys, CRLs, PKCS#7 / CMS and PKCS#12 containers, with names for common OIDs and checks of DER rules and validity dates. Ctrl+Enter decodes. Everything runs locally in the browser.</p>
+    </section>
+
     <!-- Download -->
     <section id="tab-download" class="panel" role="tabpanel" aria-labelledby="tabbtn-download" tabindex="0">
       <h2 class="visually-hidden">Download</h2>
@@ -329,6 +364,7 @@ curl -X POST http://localhost:8080/api/download \
   <script src="lib/dec-emv.js"></script>
   <script src="lib/dec-gp.js"></script>
   <script src="lib/dec-14443.js"></script>
+  <script src="lib/dec-8583.js"></script>
   <script src="lib/dec-core.js"></script>
   <script src="lib/field-offsets.js"></script>
   <script src="lib/fieldtree.js"></script>
@@ -341,5 +377,8 @@ curl -X POST http://localhost:8080/api/download \
   <script src="lib/kaitai/registry.js"></script>
   <script src="lib/kaitai/structure-core.js"></script>
   <script src="structure.js"></script>
+  <script src="lib/dec-asn1.js"></script>
+  <script src="asn1.js"></script>
+  <script src="drop.js"></script>
 </body>
 </html>
