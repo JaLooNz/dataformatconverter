@@ -145,3 +145,20 @@ select { max-width: 100%; }
 }
 .row label { max-width: 100%; min-width: 0; }
 .row label select { min-width: 0; flex: 1 1 auto; }
+
+/* Large-buffer notes, hex editor modes, JSON warnings */
+.note-box { margin: 6px 0 0; padding: 6px 10px; border: 1px dashed var(--border); border-radius: 6px; overflow-wrap: anywhere; }
+.out-note { margin: 4px 0 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.out-note .show-all { padding: 2px 8px; font-size: 12px; }
+.out { min-width: 0; }
+.he-info { margin: 0 0 6px; font-family: var(--mono); overflow-wrap: anywhere; }
+#heMode[aria-pressed="true"] { background: var(--sel); border-color: var(--focus); font-weight: 600; }
+#heCol [data-c] { color: var(--muted); }
+#heCol [data-c].on { color: var(--text); font-weight: 700; }
+button:disabled { opacity: .5; cursor: default; }
+button:disabled:hover { border-color: var(--border); }
+.he-end { color: var(--muted); }
+.json-warn { color: #b45309; margin: 6px 0 0; overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+  .outputs { grid-template-columns: minmax(0, 1fr); }
+}

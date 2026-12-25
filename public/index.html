@@ -43,6 +43,7 @@
         <span id="detected" class="muted"></span>
       </div>
       <textarea id="input" spellcheck="false" placeholder="Paste hex, binary, Base64, JSON, TLV hex or text here..."></textarea>
+      <p id="inputNote" class="muted note-box" hidden></p>
 
       <div class="outputs">
         <div class="out">
@@ -70,21 +71,25 @@
           <textarea id="outJson" readonly spellcheck="false"></textarea>
         </div>
       </div>
-      <p class="muted" id="byteCount"></p>
+      <p class="muted" id="byteCount" aria-live="polite"></p>
     </section>
 
     <!-- Hex editor -->
     <section id="tab-hexeditor" class="panel">
       <div class="row">
-        <button id="heFromInput">Load from Convert input</button>
-        <button id="heToInput">Send to Convert</button>
-        <button id="heInsert">Insert byte</button>
-        <button id="heDelete">Delete byte</button>
-        <button id="heAppend">Append 00</button>
+        <button id="heFromInput" title="Parse the Convert input box into the buffer">Load from Convert input</button>
+        <button id="heShowConvert" title="Switch to the Convert tab (it always shows the current buffer)">Show in Convert</button>
+        <button id="heMode" aria-pressed="false" title="Toggle insert / overwrite (Insert key)">Insert mode: off</button>
+        <button id="heCol" title="Switch between the hex and ASCII column (Alt+Left / Alt+Right)"><span data-c="hex">Hex</span> | <span data-c="asc">ASCII</span></button>
+        <button id="heUndo" title="Undo (Ctrl+Z)" disabled>Undo</button>
+        <button id="heRedo" title="Redo (Ctrl+Y or Ctrl+Shift+Z)" disabled>Redo</button>
+        <button id="heInsert" title="Insert a 00 byte at the cursor">Insert byte</button>
+        <button id="heDelete" title="Delete the byte at the cursor (Delete)">Delete byte</button>
+        <button id="heAppend" title="Add a 00 byte at the end">Append 00</button>
         <label>Go to offset <input id="heGoto" class="small" placeholder="0x0"></label>
-        <span id="heInfo" class="muted"></span>
       </div>
-      <p class="muted">Click a byte in the hex or ASCII column and type to overwrite. Arrow keys move, Delete removes, Insert adds a byte.</p>
+      <p id="heInfo" class="muted he-info"></p>
+      <p class="muted">Click a byte in the hex or ASCII column and type. <b>Overwrite</b> mode (default) replaces bytes and never grows the data; <b>Insert</b> mode (Insert key or button) inserts at the cursor. Arrows / PageUp / PageDown / Home / End move, Ctrl+Home / Ctrl+End jump to the start / end, Alt+Left / Alt+Right switch hex / ASCII column, Backspace moves left (in insert mode: deletes the previous byte), Delete removes the byte at the cursor, Ctrl+Z / Ctrl+Y undo / redo, Tab leaves the editor. Edits update the Convert tab automatically.</p>
       <div id="hexEditor" class="hex-editor" tabindex="0"></div>
     </section>
 
@@ -159,6 +164,7 @@
         <button class="copy" data-copy="jsonText">Copy</button>
       </div>
       <textarea id="jsonText" class="tall" spellcheck="false" placeholder='{"paste":"JSON here"}'></textarea>
+      <p id="jsonWarn" class="muted json-warn" hidden></p>
     </section>
 
     <!-- Download -->

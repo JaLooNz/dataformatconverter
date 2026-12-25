@@ -199,7 +199,7 @@
 
   // Full strict parse: returns nodes or null.
   function strictTlv(bytes) {
-    try { return Codec.decodeTlv(bytes); } catch (e) { return null; }
+    try { return Codec.decodeTlv(bytes, { strict: true }); } catch (e) { return null; }
   }
 
   // ---------------------------------------------------------------- ISO 7816-4 tables

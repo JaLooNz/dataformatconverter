@@ -3,7 +3,19 @@
   'use strict';
 
   const $ = (id) => document.getElementById(id);
-  let bytes = new Uint8Array(0); // shared working buffer
+
+  // ---------- Shared working buffer ----------
+  // `bytes` is the single source of truth. The Convert input box, the output
+  // previews, the hex editor, TLV, APDU and Download all read from it.
+  let bytes = new Uint8Array(0);
+  let bufVersion = 0; // bumped on every change to `bytes`
+
+  const PREVIEW = 64 * 1024; // bytes shown in output previews and in the input box
+  const BIN_PREVIEW = 16 * 1024; // binary is 9 characters per byte
+  const JSON_MAX = 1024 * 1024; // JSON view is only attempted up to this size
+  const SLOW = 1024 * 1024; // "Show all" warns above this size
+  const fmtN = (n) => n.toLocaleString('en-US');
+  const plural = (n, w) => fmtN(n) + ' ' + w + (n === 1 ? '' : 's');
 
   // ---------- Status ----------
   let statusTimer;
@@ -16,59 +28,227 @@
   }
 
   // ---------- Tabs ----------
-  document.querySelectorAll('.tab').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b === btn));
-      document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('active', p.id === 'tab-' + btn.dataset.tab));
-      if (btn.dataset.tab === 'convert') renderOutputs();
-      if (btn.dataset.tab === 'hexeditor') renderHex();
-      if (btn.dataset.tab === 'download') updateDlInfo();
+  function activeTab() {
+    const a = document.querySelector('.tab.active');
+    return a ? a.dataset.tab : '';
+  }
+  function showTab(name) {
+    document.querySelectorAll('.tab').forEach((b) => {
+      const on = b.dataset.tab === name;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
     });
+    document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('active', p.id === 'tab-' + name));
+    if (name === 'convert') showConvert();
+    if (name === 'hexeditor') renderHex();
+    if (name === 'download') updateDlInfo();
+  }
+  document.querySelectorAll('.tab').forEach((btn) => {
+    btn.addEventListener('click', () => showTab(btn.dataset.tab));
   });
 
+  // ---------- Buffer change tracking ----------
+  let outputsDirty = true; // output previews don't reflect `bytes`
+  let inputStale = false; // #input doesn't reflect `bytes`
+  let inputDetached = false; // buffer too large for #input: the box is empty on purpose
+  let inputEdited = false; // user typed in #input since the last sync / convert
+  let bufferLabel = ''; // e.g. "Loaded file.bin"
+  const DEFAULT_PLACEHOLDER = $('input').placeholder;
+
+  // source: 'input' (parsed from #input), 'file', 'editor', 'tlv'
+  function bufferChanged(source) {
+    bufVersion++;
+    outputsDirty = true;
+    showAll.clear();
+    if (source === 'input') {
+      inputStale = false;
+      inputDetached = false;
+      inputEdited = false;
+      bufferLabel = '';
+      setInputNote('');
+    } else {
+      inputStale = true;
+      if (source !== 'file') bufferLabel = '';
+    }
+    if (source !== 'editor') clearHistory();
+    if (activeTab() === 'convert') showConvert();
+  }
+
+  function setBytes(b, source) {
+    bytes = b;
+    bufferChanged(source || 'input');
+  }
+
+  function setInputNote(text) {
+    $('inputNote').textContent = text;
+    $('inputNote').hidden = !text;
+    $('input').placeholder = text || DEFAULT_PLACEHOLDER;
+  }
+
+  // Rewrite #input from the buffer (or leave it empty when the buffer is large).
+  function syncInput() {
+    inputStale = false;
+    inputEdited = false;
+    $('detected').textContent = '';
+    if (bytes.length <= PREVIEW) {
+      $('input').value = Codec.bytesToHex(bytes, ' ');
+      $('inFormat').value = 'hex';
+      inputDetached = false;
+      setInputNote('');
+    } else {
+      $('input').value = '';
+      $('inFormat').value = 'auto';
+      inputDetached = true;
+      setInputNote((bufferLabel || 'Working buffer') + ' (' + plural(bytes.length, 'byte') + ') — the input box shows data up to ' +
+        PREVIEW / 1024 + ' KiB; type or paste here to replace the buffer.');
+    }
+  }
+
+  function showConvert() {
+    if (inputStale) syncInput();
+    if (outputsDirty) scheduleRender();
+  }
+
+  // ---------- Outputs (previews; full text computed on demand) ----------
+  let utf8Cache = { v: -1, ok: true };
+  function bufferIsUtf8() {
+    if (utf8Cache.v !== bufVersion) utf8Cache = { v: bufVersion, ok: Codec.isValidUtf8(bytes) };
+    return utf8Cache.ok;
+  }
+
+  function jsonOutput() {
+    if (!bytes.length) return '';
+    if (bytes.length > JSON_MAX) {
+      return '(JSON view skipped: the buffer is ' + plural(bytes.length, 'byte') + '; JSON is only parsed up to 1 MiB. Use the JSON tab for large documents.)';
+    }
+    if (!bufferIsUtf8()) return '(JSON view skipped: the data is not valid UTF-8)';
+    try {
+      return Codec.formatJson(Codec.bytesToText(bytes));
+    } catch (e) {
+      return '(not JSON: ' + e.message + ')';
+    }
+  }
+
+  // full(b) builds the text for byte array b (the whole buffer or a preview prefix).
+  const OUTPUTS = {
+    outHex: { limit: PREVIEW, full: (b) => Codec.bytesToHex(b, $('hexSpaced').checked ? ' ' : '') },
+    outB64: { limit: PREVIEW, full: (b) => Codec.bytesToBase64(b, $('b64Url').checked) },
+    outBin: { limit: BIN_PREVIEW, full: (b) => Codec.bytesToBinary(b) },
+    outText: {
+      limit: PREVIEW,
+      full: (b) => Codec.bytesToText(b) + (bufferIsUtf8() ? '' : '\n\n[warning: not valid UTF-8]'),
+    },
+    outJson: { limit: Infinity, full: jsonOutput },
+  };
+  const OUT_IDS = Object.keys(OUTPUTS);
+  const showAll = new Set(); // outputs the user asked to show in full
+
+  // One note line ("Showing first N of M bytes  [Show all]") under each output.
+  for (const id of OUT_IDS) {
+    if (OUTPUTS[id].limit === Infinity) continue;
+    const p = document.createElement('p');
+    p.className = 'out-note muted';
+    p.id = id + 'Note';
+    p.hidden = true;
+    const span = document.createElement('span');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'show-all';
+    btn.addEventListener('click', () => {
+      if (showAll.has(id)) showAll.delete(id); else showAll.add(id);
+      scheduleRender([id]);
+    });
+    p.append(span, ' ', btn);
+    $(id).insertAdjacentElement('afterend', p);
+  }
+
+  function renderOne(id) {
+    const o = OUTPUTS[id];
+    const n = bytes.length;
+    const all = showAll.has(id);
+    const cut = !all && n > o.limit;
+    $(id).value = o.full(cut ? bytes.subarray(0, o.limit) : bytes);
+    const note = $(id + 'Note');
+    if (!note) return;
+    note.hidden = n <= o.limit;
+    if (note.hidden) return;
+    const [span, btn] = [note.firstChild, note.lastChild];
+    if (cut) {
+      span.textContent = 'Showing first ' + fmtN(o.limit) + ' of ' + plural(n, 'byte') + '. Copy copies everything.';
+      btn.textContent = n > SLOW ? 'Show all (may be slow)' : 'Show all';
+      btn.title = n > SLOW ? 'Rendering ' + plural(n, 'byte') + ' into the text box can take several seconds' : '';
+    } else {
+      span.textContent = 'Showing all ' + plural(n, 'byte') + '.';
+      btn.textContent = 'Show preview only';
+      btn.title = '';
+    }
+  }
+
+  const pendingOutputs = new Set();
+  let renderQueued = false;
+  // Render outputs after the browser has painted (so tab switches stay instant).
+  function scheduleRender(ids) {
+    if (!ids) outputsDirty = false;
+    for (const id of ids || OUT_IDS) pendingOutputs.add(id);
+    $('byteCount').textContent = 'Rendering…';
+    if (renderQueued) return;
+    renderQueued = true;
+    requestAnimationFrame(() => setTimeout(flushRender, 0));
+  }
+  function flushRender() {
+    renderQueued = false;
+    const ids = [...pendingOutputs];
+    pendingOutputs.clear();
+    for (const id of ids) renderOne(id);
+    $('byteCount').textContent = plural(bytes.length, 'byte');
+  }
+
   // ---------- Copy buttons ----------
+  function fallbackCopy(text) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  }
   document.querySelectorAll('.copy').forEach((btn) => {
     btn.addEventListener('click', async () => {
-      const el = $(btn.dataset.copy);
+      const id = btn.dataset.copy;
+      const text = OUTPUTS[id] ? OUTPUTS[id].full(bytes) : $(id).value;
+      const msg = 'Copied ' + plural(text.length, 'character');
       try {
-        await navigator.clipboard.writeText(el.value);
-        status('Copied');
+        await navigator.clipboard.writeText(text);
+        status(msg);
       } catch (e) {
-        el.select();
-        document.execCommand('copy');
-        status('Copied');
+        if (fallbackCopy(text)) status(msg);
+        else status('Copy failed: ' + e.message, true);
       }
     });
   });
 
   // ---------- Convert ----------
-  function setBytes(b) {
-    bytes = b;
-    renderOutputs();
-  }
-
-  function renderOutputs() {
-    $('outHex').value = Codec.bytesToHex(bytes, $('hexSpaced').checked ? ' ' : '');
-    $('outB64').value = Codec.bytesToBase64(bytes, $('b64Url').checked);
-    $('outBin').value = Codec.bytesToBinary(bytes);
-    const text = Codec.bytesToText(bytes);
-    $('outText').value = Codec.isValidUtf8(bytes) ? text : text + '\n\n[warning: not valid UTF-8]';
-    let json = '';
-    try { json = Codec.formatJson(text); } catch (e) { json = bytes.length ? '(not JSON: ' + e.message + ')' : ''; }
-    $('outJson').value = json;
-    $('byteCount').textContent = bytes.length + ' byte' + (bytes.length === 1 ? '' : 's');
-  }
-
   function convert() {
     const input = $('input').value;
+    if (inputDetached && !input.trim()) {
+      status('Input box is empty: keeping the ' + plural(bytes.length, 'byte') + ' buffer. Paste data to replace it.');
+      return true;
+    }
     const fmt = $('inFormat').value;
     try {
       const used = fmt === 'auto' ? Codec.detectFormat(input) : fmt;
+      const b = Codec.toBytes(input, used);
       $('detected').textContent = fmt === 'auto' ? 'Detected: ' + used : '';
-      setBytes(Codec.toBytes(input, used));
-      status('Converted ' + bytes.length + ' bytes from ' + used);
+      setBytes(b, 'input');
+      status('Converted ' + plural(bytes.length, 'byte') + ' from ' + used);
+      return true;
     } catch (e) {
       status(e.message, true);
+      return false;
     }
   }
 
@@ -76,26 +256,26 @@
   $('input').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) convert();
   });
+  $('input').addEventListener('input', () => { inputEdited = true; });
   $('clearBtn').addEventListener('click', () => {
     $('input').value = '';
     $('detected').textContent = '';
-    setBytes(new Uint8Array(0));
+    setBytes(new Uint8Array(0), 'input');
   });
-  $('hexSpaced').addEventListener('change', renderOutputs);
-  $('b64Url').addEventListener('change', renderOutputs);
+  $('hexSpaced').addEventListener('change', () => scheduleRender(['outHex']));
+  $('b64Url').addEventListener('change', () => scheduleRender(['outB64']));
 
   $('fileInput').addEventListener('change', (e) => {
     const f = e.target.files[0];
     if (!f) return;
     const reader = new FileReader();
     reader.onload = () => {
-      const b = new Uint8Array(reader.result);
-      $('input').value = Codec.bytesToHex(b, ' ');
-      $('inFormat').value = 'hex';
       $('dlName').value = f.name;
-      setBytes(b);
-      status('Loaded ' + f.name + ' (' + b.length + ' bytes)');
+      bufferLabel = 'Loaded ' + f.name;
+      setBytes(new Uint8Array(reader.result), 'file');
+      status('Loaded ' + f.name + ' (' + plural(bytes.length, 'byte') + ')');
     };
+    reader.onerror = () => status('Could not read ' + f.name, true);
     reader.readAsArrayBuffer(f);
     e.target.value = '';
   });
@@ -103,126 +283,301 @@
   // ---------- Hex editor ----------
   const PAGE = 4096; // bytes per page
   const COLS = 16;
+  const HISTORY = 200; // undo steps
   let sel = 0;
   let nibble = 0; // 0 = high nibble next, 1 = low nibble next
   let column = 'hex';
   let page = 0;
+  let insertMode = false;
+  const undoStack = [];
+  const redoStack = [];
+  const ed = $('hexEditor');
 
   function printable(b) {
     return b >= 0x20 && b < 0x7f ? String.fromCharCode(b) : '.';
   }
-
-  function renderHex() {
-    const ed = $('hexEditor');
-    const pages = Math.max(1, Math.ceil(bytes.length / PAGE));
-    if (page >= pages) page = pages - 1;
-    const start = page * PAGE;
-    const end = Math.min(bytes.length, start + PAGE);
-    const frag = document.createDocumentFragment();
-
-    const nav = document.createElement('div');
-    nav.className = 'he-nav';
-    if (pages > 1) {
-      nav.innerHTML = '<button data-nav="-1">&lsaquo; Prev</button> Page ' + (page + 1) + ' / ' + pages +
-        ' <button data-nav="1">Next &rsaquo;</button>';
-    }
-    frag.appendChild(nav);
-
-    const head = document.createElement('div');
-    head.className = 'he-row he-head';
-    let h = '<span class="he-off">Offset</span><span class="he-hex">';
-    for (let c = 0; c < COLS; c++) h += '<span class="he-b">' + c.toString(16).toUpperCase().padStart(2, '0') + '</span>';
-    head.innerHTML = h + '</span><span class="he-asc">ASCII</span>';
-    frag.appendChild(head);
-
-    if (bytes.length === 0) {
-      const empty = document.createElement('div');
-      empty.className = 'muted he-empty';
-      empty.textContent = 'No data. Convert some input, load a file, or press "Append 00".';
-      frag.appendChild(empty);
-    }
-
-    for (let r = start; r < end; r += COLS) {
-      const row = document.createElement('div');
-      row.className = 'he-row';
-      let hex = '';
-      let asc = '';
-      for (let i = r; i < r + COLS; i++) {
-        if (i < end) {
-          const s = i === sel ? ' sel' : '';
-          hex += '<span class="he-b' + s + (column === 'hex' && s ? ' focus' : '') + '" data-i="' + i + '" data-col="hex">' +
-            bytes[i].toString(16).toUpperCase().padStart(2, '0') + '</span>';
-          asc += '<span class="he-c' + s + (column === 'asc' && s ? ' focus' : '') + '" data-i="' + i + '" data-col="asc">' +
-            escapeHtml(printable(bytes[i])) + '</span>';
-        } else {
-          hex += '<span class="he-b pad">  </span>';
-        }
-      }
-      row.innerHTML = '<span class="he-off">' + r.toString(16).toUpperCase().padStart(8, '0') + '</span>' +
-        '<span class="he-hex">' + hex + '</span><span class="he-asc">' + asc + '</span>';
-      frag.appendChild(row);
-    }
-    ed.innerHTML = '';
-    ed.appendChild(frag);
-    updateHeInfo();
+  function hex2(b) {
+    return (b < 16 ? '0' : '') + b.toString(16).toUpperCase();
   }
-
-  function updateHeInfo() {
-    if (!bytes.length) { $('heInfo').textContent = '0 bytes'; return; }
-    const b = bytes[sel];
-    $('heInfo').textContent = 'Offset 0x' + sel.toString(16).toUpperCase() + ' (' + sel + ')  value 0x' +
-      (b === undefined ? '--' : b.toString(16).toUpperCase().padStart(2, '0') + ' = ' + b + ' = ' + b.toString(2).padStart(8, '0')) +
-      '  |  ' + bytes.length + ' bytes';
-  }
-
   function escapeHtml(s) {
     return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
-  function select(i) {
-    if (!bytes.length) { sel = 0; return renderHex(); }
-    sel = Math.max(0, Math.min(bytes.length - 1, i));
-    nibble = 0;
-    const newPage = Math.floor(sel / PAGE);
-    if (newPage !== page) page = newPage;
-    renderHex();
-    const el = $('hexEditor').querySelector('[data-i="' + sel + '"]');
-    if (el) el.scrollIntoView({ block: 'nearest' });
+  // In insert mode the cursor may sit one past the last byte (to append).
+  function maxSel() {
+    return Math.max(0, insertMode ? bytes.length : bytes.length - 1);
+  }
+  function cellCount() {
+    return bytes.length + (insertMode ? 1 : 0);
   }
 
-  function insertAt(i, value) {
+  function renderHex() {
+    const total = cellCount();
+    const pages = Math.max(1, Math.ceil(total / PAGE));
+    if (sel > maxSel()) sel = maxSel();
+    page = Math.min(Math.floor(sel / PAGE), pages - 1);
+    const start = page * PAGE;
+    const end = Math.min(total, start + PAGE);
+    let h = '<div class="he-nav">';
+    if (pages > 1) {
+      h += '<button type="button" data-nav="first"' + (page === 0 ? ' disabled' : '') + '>&laquo;</button> ' +
+        '<button type="button" data-nav="-1"' + (page === 0 ? ' disabled' : '') + '>&lsaquo; Prev</button> ' +
+        'Page ' + fmtN(page + 1) + ' / ' + fmtN(pages) + ' <span class="muted">(0x' + start.toString(16).toUpperCase() +
+        '–0x' + Math.max(start, end - 1).toString(16).toUpperCase() + ')</span> ' +
+        '<button type="button" data-nav="1"' + (page === pages - 1 ? ' disabled' : '') + '>Next &rsaquo;</button> ' +
+        '<button type="button" data-nav="last"' + (page === pages - 1 ? ' disabled' : '') + '>&raquo;</button>';
+    }
+    h += '</div><div class="he-row he-head"><span class="he-off">Offset</span><span class="he-hex">';
+    for (let c = 0; c < COLS; c++) h += '<span class="he-b">' + hex2(c) + '</span>';
+    h += '</span><span class="he-asc">ASCII</span></div>';
+    if (bytes.length === 0) {
+      h += '<div class="muted he-empty">No data. Type hex digits to create bytes, convert some input, load a file, or press "Append 00".</div>';
+    }
+    for (let r = start; r < end; r += COLS) {
+      let hex = '';
+      let asc = '';
+      for (let i = r; i < r + COLS; i++) {
+        if (i < bytes.length) {
+          const s = i === sel ? ' sel' : '';
+          hex += '<span class="he-b' + s + (s && column === 'hex' ? ' focus' : '') + '" data-i="' + i + '" data-col="hex">' + hex2(bytes[i]) + '</span>';
+          asc += '<span class="he-c' + s + (s && column === 'asc' ? ' focus' : '') + '" data-i="' + i + '" data-col="asc">' + escapeHtml(printable(bytes[i])) + '</span>';
+        } else if (i < end) { // insert-mode end-of-data cell
+          const s = i === sel ? ' sel' : '';
+          hex += '<span class="he-b he-end' + s + (s && column === 'hex' ? ' focus' : '') + '" data-i="' + i + '" data-col="hex" title="End of data: type to append">__</span>';
+          asc += '<span class="he-c he-end' + s + (s && column === 'asc' ? ' focus' : '') + '" data-i="' + i + '" data-col="asc"> </span>';
+        } else {
+          hex += '<span class="he-b pad">  </span>';
+        }
+      }
+      h += '<div class="he-row"><span class="he-off">' + r.toString(16).toUpperCase().padStart(8, '0') + '</span>' +
+        '<span class="he-hex">' + hex + '</span><span class="he-asc">' + asc + '</span></div>';
+    }
+    ed.innerHTML = h;
+    updateHeInfo();
+  }
+
+  function updateHeInfo() {
+    const mode = insertMode ? 'INSERT' : 'OVERWRITE';
+    const colName = column === 'hex' ? 'hex' : 'ASCII';
+    let txt;
+    if (!bytes.length) txt = '0 bytes';
+    else if (sel >= bytes.length) txt = 'Offset 0x' + sel.toString(16).toUpperCase() + ' (' + sel + ') end of data  |  ' + plural(bytes.length, 'byte');
+    else {
+      const b = bytes[sel];
+      txt = 'Offset 0x' + sel.toString(16).toUpperCase() + ' (' + sel + ')  value 0x' + hex2(b) + ' = ' + b + ' = ' +
+        b.toString(2).padStart(8, '0') + '  |  ' + plural(bytes.length, 'byte');
+    }
+    $('heInfo').textContent = txt + '  |  ' + mode + ', ' + colName + ' column';
+    const m = $('heMode');
+    m.setAttribute('aria-pressed', insertMode ? 'true' : 'false');
+    m.textContent = insertMode ? 'Insert mode: on' : 'Insert mode: off';
+    $('heCol').querySelectorAll('[data-c]').forEach((s) => s.classList.toggle('on', s.dataset.c === column));
+    $('heUndo').disabled = !undoStack.length;
+    $('heRedo').disabled = !redoStack.length;
+  }
+
+  // Repaint the selection without rebuilding the page.
+  function paintSel() {
+    ed.querySelectorAll('.sel').forEach((e) => e.classList.remove('sel', 'focus'));
+    ed.querySelectorAll('[data-i="' + sel + '"]').forEach((e) => {
+      e.classList.add('sel');
+      if (e.dataset.col === column) e.classList.add('focus');
+    });
+  }
+  function updateCell(i) {
+    ed.querySelectorAll('[data-i="' + i + '"]').forEach((e) => {
+      e.textContent = e.dataset.col === 'hex' ? hex2(bytes[i]) : printable(bytes[i]);
+    });
+  }
+  function scrollToSel() {
+    const e = ed.querySelector('.sel');
+    if (e) e.scrollIntoView({ block: 'nearest' });
+  }
+
+  // Move the cursor; `rebuild` forces a full page render (after inserts/deletes).
+  function select(i, rebuild) {
+    sel = Math.max(0, Math.min(maxSel(), i));
+    nibble = 0;
+    if (rebuild || Math.floor(sel / PAGE) !== page || !ed.querySelector('[data-i]')) renderHex();
+    else { paintSel(); updateHeInfo(); }
+    scrollToSel();
+  }
+
+  function rawInsert(i, value) {
     const n = new Uint8Array(bytes.length + 1);
     n.set(bytes.subarray(0, i), 0);
     n[i] = value;
     n.set(bytes.subarray(i), i + 1);
     bytes = n;
   }
-
-  function deleteAt(i) {
-    if (!bytes.length) return;
+  function rawDelete(i) {
     const n = new Uint8Array(bytes.length - 1);
     n.set(bytes.subarray(0, i), 0);
     n.set(bytes.subarray(i + 1), i);
     bytes = n;
   }
 
-  $('hexEditor').addEventListener('click', (e) => {
+  // History ops: {t:'set', i, old, v} | {t:'ins', i, v} | {t:'del', i, v}
+  function record(op) {
+    undoStack.push(op);
+    if (undoStack.length > HISTORY) undoStack.shift();
+    redoStack.length = 0;
+  }
+  function clearHistory() {
+    undoStack.length = 0;
+    redoStack.length = 0;
+    nibble = 0;
+  }
+  function applyOp(op, reverse) {
+    if (op.t === 'set') bytes[op.i] = reverse ? op.old : op.v;
+    else if ((op.t === 'ins') !== reverse) rawInsert(op.i, op.v);
+    else rawDelete(op.i);
+  }
+  function undo() {
+    const op = undoStack.pop();
+    if (!op) return status('Nothing to undo');
+    applyOp(op, true);
+    redoStack.push(op);
+    edited();
+    select(op.i, true);
+  }
+  function redo() {
+    const op = redoStack.pop();
+    if (!op) return status('Nothing to redo');
+    applyOp(op, false);
+    undoStack.push(op);
+    edited();
+    select(op.t === 'set' ? op.i : op.t === 'ins' ? op.i + 1 : op.i, true);
+  }
+
+  function edited() {
+    bufferChanged('editor');
+  }
+  function insertByte(i, v) {
+    rawInsert(i, v);
+    record({ t: 'ins', i, v });
+  }
+  function deleteByte(i) {
+    const v = bytes[i];
+    rawDelete(i);
+    record({ t: 'del', i, v });
+  }
+  function setByte(i, v) {
+    const last = undoStack[undoStack.length - 1];
+    // The second nibble of a byte merges into the op of the first one.
+    if (nibble === 1 && last && last.i === i && (last.t === 'set' || last.t === 'ins') && !redoStack.length) last.v = v;
+    else record({ t: 'set', i, old: bytes[i], v });
+    bytes[i] = v;
+  }
+
+  function typeNibble(v) {
+    if (nibble === 1) {
+      setByte(sel, (bytes[sel] & 0xf0) | v);
+      edited();
+      updateCell(sel);
+      // Overwrite mode never grows the buffer: the cursor stays on the last byte.
+      if (sel < maxSel()) select(sel + 1);
+      else { nibble = 0; updateHeInfo(); }
+      return;
+    }
+    if (insertMode || !bytes.length) {
+      insertByte(sel, v << 4);
+      edited();
+      select(sel, true);
+    } else {
+      setByte(sel, (v << 4) | (bytes[sel] & 0x0f));
+      edited();
+      updateCell(sel);
+      updateHeInfo();
+    }
+    nibble = 1;
+  }
+
+  function typeChar(c) {
+    if (insertMode || !bytes.length) {
+      insertByte(sel, c);
+      edited();
+      select(sel + 1, true);
+    } else {
+      setByte(sel, c);
+      edited();
+      updateCell(sel);
+      if (sel < maxSel()) select(sel + 1); else updateHeInfo();
+    }
+  }
+
+  function backspace() {
+    if (!insertMode) { // overwrite mode: just move left
+      if (nibble === 1) { nibble = 0; updateHeInfo(); } else select(sel - 1);
+      return;
+    }
+    if (nibble === 1) { // half-typed new byte: remove it
+      deleteByte(sel);
+      edited();
+      select(sel, true);
+    } else if (sel > 0) {
+      deleteByte(sel - 1);
+      edited();
+      select(sel - 1, true);
+    }
+  }
+
+  function deleteAtCursor() {
+    if (sel >= bytes.length) return;
+    deleteByte(sel);
+    edited();
+    select(sel, true);
+  }
+
+  function setInsertMode(on) {
+    insertMode = on;
+    select(sel, true);
+  }
+  function setColumn(c) {
+    column = c;
+    nibble = 0;
+    paintSel();
+    updateHeInfo();
+  }
+
+  ed.addEventListener('click', (e) => {
     const nav = e.target.closest('[data-nav]');
     if (nav) {
-      page += parseInt(nav.dataset.nav, 10);
-      select(page * PAGE);
+      const pages = Math.max(1, Math.ceil(cellCount() / PAGE));
+      const d = nav.dataset.nav;
+      const p = d === 'first' ? 0 : d === 'last' ? pages - 1 : Math.max(0, Math.min(pages - 1, page + parseInt(d, 10)));
+      select(p * PAGE, true);
+      ed.scrollTop = 0;
+      ed.focus();
       return;
     }
     const t = e.target.closest('[data-i]');
     if (!t) return;
     column = t.dataset.col;
     select(parseInt(t.dataset.i, 10));
-    $('hexEditor').focus();
+    ed.focus();
   });
 
-  $('hexEditor').addEventListener('keydown', (e) => {
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
+  ed.addEventListener('keydown', (e) => {
     const k = e.key;
+    if (e.ctrlKey || e.metaKey) {
+      if (e.altKey) return;
+      const lk = k.toLowerCase();
+      if (lk === 'z' && !e.shiftKey) undo();
+      else if (lk === 'y' || (lk === 'z' && e.shiftKey)) redo();
+      else if (k === 'Home') select(0);
+      else if (k === 'End') select(maxSel());
+      else return;
+      e.preventDefault();
+      return;
+    }
+    if (e.altKey) {
+      if (k === 'ArrowLeft' || k === 'ArrowRight') {
+        setColumn(k === 'ArrowLeft' ? 'hex' : 'asc');
+        e.preventDefault();
+      }
+      return;
+    }
     let handled = true;
     if (k === 'ArrowLeft') select(sel - 1);
     else if (k === 'ArrowRight') select(sel + 1);
@@ -232,53 +587,49 @@
     else if (k === 'PageDown') select(sel + PAGE);
     else if (k === 'Home') select(sel - (sel % COLS));
     else if (k === 'End') select(sel - (sel % COLS) + COLS - 1);
-    else if (k === 'Tab') { column = column === 'hex' ? 'asc' : 'hex'; renderHex(); }
-    else if (k === 'Delete' || k === 'Backspace') {
-      if (!bytes.length) return;
-      const target = k === 'Backspace' && sel > 0 && nibble === 0 ? sel - 1 : sel;
-      deleteAt(target);
-      select(Math.min(target, bytes.length - 1));
-    } else if (k === 'Insert') { insertAt(sel, 0); renderHex(); }
-    else if (column === 'hex' && /^[0-9a-fA-F]$/.test(k)) {
-      if (!bytes.length) insertAt(0, 0);
-      const v = parseInt(k, 16);
-      if (nibble === 0) {
-        bytes[sel] = (v << 4) | (bytes[sel] & 0x0f);
-        nibble = 1;
-        renderHex();
-      } else {
-        bytes[sel] = (bytes[sel] & 0xf0) | v;
-        if (sel === bytes.length - 1) insertAt(bytes.length, 0); // typing at the end extends the buffer
-        select(sel + 1);
-      }
-    } else if (column === 'asc' && k.length === 1 && k.charCodeAt(0) >= 0x20 && k.charCodeAt(0) < 0x7f) {
-      if (!bytes.length) insertAt(0, 0);
-      bytes[sel] = k.charCodeAt(0);
-      if (sel === bytes.length - 1) insertAt(bytes.length, 0);
-      select(sel + 1);
-    } else handled = false;
+    else if (k === 'Insert') setInsertMode(!insertMode);
+    else if (k === 'Backspace') backspace();
+    else if (k === 'Delete') deleteAtCursor();
+    else if (column === 'hex' && /^[0-9a-fA-F]$/.test(k)) typeNibble(parseInt(k, 16));
+    else if (column === 'asc' && k.length === 1 && k.charCodeAt(0) >= 0x20 && k.charCodeAt(0) < 0x7f) typeChar(k.charCodeAt(0));
+    else handled = false; // Tab / Shift+Tab move focus normally
     if (handled) e.preventDefault();
   });
 
-  $('heFromInput').addEventListener('click', () => { convert(); select(0); });
-  $('heToInput').addEventListener('click', () => {
-    $('input').value = Codec.bytesToHex(bytes, ' ');
-    $('inFormat').value = 'hex';
-    renderOutputs();
-    status('Sent ' + bytes.length + ' bytes to Convert');
+  function focusEditor() { ed.focus(); }
+  $('heFromInput').addEventListener('click', () => {
+    if (inputEdited) {
+      if (!convert()) return;
+    } else status('The buffer already matches the Convert input');
+    select(0, true);
   });
-  $('heInsert').addEventListener('click', () => { insertAt(Math.min(sel, bytes.length), 0); renderHex(); $('hexEditor').focus(); });
-  $('heDelete').addEventListener('click', () => { deleteAt(sel); select(Math.min(sel, bytes.length - 1)); $('hexEditor').focus(); });
-  $('heAppend').addEventListener('click', () => { insertAt(bytes.length, 0); select(bytes.length - 1); $('hexEditor').focus(); });
+  $('heShowConvert').addEventListener('click', () => showTab('convert'));
+  $('heMode').addEventListener('click', () => { setInsertMode(!insertMode); focusEditor(); });
+  $('heCol').addEventListener('click', () => { setColumn(column === 'hex' ? 'asc' : 'hex'); focusEditor(); });
+  $('heUndo').addEventListener('click', () => { undo(); focusEditor(); });
+  $('heRedo').addEventListener('click', () => { redo(); focusEditor(); });
+  $('heInsert').addEventListener('click', () => {
+    insertByte(Math.min(sel, bytes.length), 0);
+    edited();
+    select(sel, true);
+    focusEditor();
+  });
+  $('heDelete').addEventListener('click', () => { deleteAtCursor(); focusEditor(); });
+  $('heAppend').addEventListener('click', () => {
+    insertByte(bytes.length, 0);
+    edited();
+    select(bytes.length - 1, true);
+    focusEditor();
+  });
   $('heGoto').addEventListener('keydown', (e) => {
     if (e.key !== 'Enter') return;
     const v = e.target.value.trim();
-    const n = /^0x/i.test(v) ? parseInt(v, 16) : parseInt(v, 10);
-    if (isNaN(n)) return status('Invalid offset', true);
+    const n = /^0x/i.test(v) ? parseInt(v.slice(2), 16) : /^[0-9]+$/.test(v) ? parseInt(v, 10) : /^[0-9a-f]+h?$/i.test(v) ? parseInt(v, 16) : NaN;
+    if (isNaN(n)) return status('Invalid offset (use decimal, 0x… hex or …h)', true);
+    if (n > maxSel()) status('Offset beyond end of data; moved to the last byte');
     select(n);
-    $('hexEditor').focus();
+    focusEditor();
   });
-
 
   // ---------- APDU / card data ----------
   const decoder = (typeof Decoder !== 'undefined') ? Decoder.create(self.DecoderModules || []) : null;
@@ -465,6 +816,7 @@
     });
   }
 
+
   // ---------- TLV ----------
   let lastTlv = null;
 
@@ -529,7 +881,7 @@
     try {
       const enc = Codec.encodeTlv(JSON.parse($('tlvJson').value));
       $('tlvEncoded').value = Codec.bytesToHex(enc);
-      setBytes(enc);
+      setBytes(enc, 'tlv');
       status('Encoded ' + enc.length + ' bytes (also loaded into the working buffer)');
     } catch (e) {
       status(e.message, true);
@@ -541,11 +893,41 @@
     const v = $('jsonIndent').value;
     return v === 'tab' ? '\t' : parseInt(v, 10);
   }
+  function listSome(items, max) {
+    const shown = items.slice(0, max);
+    return shown.join(', ') + (items.length > max ? ' and ' + (items.length - max) + ' more' : '');
+  }
+  // Non-blocking warnings about things JSON.parse silently loses.
+  function jsonWarnings(src) {
+    const w = $('jsonWarn');
+    w.textContent = '';
+    w.hidden = true;
+    if (typeof Codec.analyzeJson !== 'function') return;
+    let a;
+    try { a = Codec.analyzeJson(src); } catch (e) { return; }
+    if (!a || !a.valid) return;
+    const parts = [];
+    const dups = a.duplicateKeys || [];
+    const bigs = a.bigNumbers || [];
+    if (dups.length) {
+      parts.push('Duplicate keys (only the last value is kept): ' + listSome(dups.map((d) =>
+        (d.path || JSON.stringify(d.key)) + (d.line ? ' (line ' + d.line + ', column ' + d.column + ')' : '')), 10) + '.');
+    }
+    if (bigs.length) {
+      parts.push('Numbers JavaScript would round: ' + listSome(bigs.map((n) => (n.path ? n.path + ' = ' : '') + n.text), 10) + '.');
+    }
+    if (!parts.length) return;
+    w.textContent = 'Warning: ' + parts.join(' ');
+    w.hidden = false;
+  }
   function jsonAction(fn, label) {
+    const src = $('jsonText').value;
     try {
-      $('jsonText').value = fn($('jsonText').value);
+      $('jsonText').value = fn(src);
       status(label);
+      jsonWarnings(src);
     } catch (e) {
+      $('jsonWarn').hidden = true;
       status('Invalid JSON: ' + e.message, true);
     }
   }
@@ -555,7 +937,7 @@
 
   // ---------- Download ----------
   function updateDlInfo() {
-    $('dlInfo').textContent = bytes.length + ' byte(s) will be sent.';
+    $('dlInfo').textContent = plural(bytes.length, 'byte') + ' will be sent.';
   }
   $('dlForm').addEventListener('submit', (e) => {
     if (!bytes.length) {
@@ -567,5 +949,5 @@
     e.target.target = $('dlDisp').value === 'inline' ? '_blank' : '_self';
   });
 
-  renderOutputs();
+  scheduleRender();
 })();

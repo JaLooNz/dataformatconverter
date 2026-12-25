@@ -1,7 +1,10 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { server } = require('../server.js');
+const http = require('http');
+// Small body limit for the oversize tests (read by server.js at require time).
+process.env.MAX_BODY_BYTES = '4096';
+const { server, getMaxBodyBytes } = require('../server.js');
 
 let base;
 test.before(() => new Promise((r) => server.listen(0, '127.0.0.1', () => {
@@ -63,4 +66,97 @@ test('download rejects bad input and wrong method', async () => {
   });
   assert.strictEqual(bad.status, 400);
   assert.strictEqual((await fetch(base + '/api/download')).status, 405);
+});
+
+// Sends a request with http.request; resolves with { status, headers, body }
+// as soon as a full response arrives, even if the upload is still in flight.
+function rawRequest(path, opts, writeBody) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const req = http.request(base + path, opts, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        settled = true;
+        resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') });
+        req.destroy();
+      });
+    });
+    req.on('error', (e) => { if (!settled) reject(e); });
+    writeBody(req);
+  });
+}
+
+test('body limit is configurable via env', () => {
+  assert.strictEqual(getMaxBodyBytes(), 4096);
+});
+
+test('oversize streamed body gets 413 JSON', async () => {
+  const chunk = Buffer.alloc(1024, 0x41);
+  const res = await rawRequest('/api/download', {
+    method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, // chunked, no Content-Length
+  }, (req) => {
+    let sent = 0;
+    const pump = () => {
+      while (sent < 64 && !req.destroyed) {
+        sent++;
+        if (!req.write(chunk)) return req.once('drain', pump);
+      }
+      if (!req.destroyed) req.end();
+    };
+    pump();
+  });
+  assert.strictEqual(res.status, 413);
+  assert.match(res.headers['content-type'], /application\/json/);
+  assert.strictEqual(res.headers.connection, 'close');
+  assert.match(JSON.parse(res.body).error, /too large/);
+});
+
+test('declared Content-Length over the limit gets 413 JSON early', async () => {
+  const res = await rawRequest('/api/download', {
+    method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(10 * 1024 * 1024) },
+  }, (req) => { req.write(Buffer.alloc(100)); });
+  assert.strictEqual(res.status, 413);
+  assert.strictEqual(res.headers.connection, 'close');
+  assert.match(JSON.parse(res.body).error, /too large/);
+});
+
+test('server still serves requests after oversize rejections', async () => {
+  const res = await fetch(base + '/healthz');
+  assert.strictEqual(res.status, 200);
+});
+
+test('non-object JSON bodies give 400', async () => {
+  for (const body of ['null', '[]', '"x"', '42']) {
+    const res = await fetch(base + '/api/download', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+    assert.strictEqual(res.status, 400, body);
+    assert.ok(JSON.parse(await res.text()).error, body);
+  }
+});
+
+test('__proto__ keys do not change behaviour', async () => {
+  const res = await fetch(base + '/api/download', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: '{"__proto__":{"filename":"evil.txt","disposition":"inline","data":"SGk=","encoding":"base64"},"data":"CAFE","encoding":"hex"}',
+  });
+  assert.strictEqual(res.status, 200);
+  assert.match(res.headers.get('content-disposition'), /^attachment; filename="data.bin"/);
+  assert.deepStrictEqual(Buffer.from(await res.arrayBuffer()), Buffer.from([0xca, 0xfe]));
+  assert.strictEqual(({}).filename, undefined);
+
+  const form = await fetch(base + '/api/download?__proto__=x', { method: 'POST', body: new URLSearchParams({ __proto__: 'y', data: 'SGk=' }) });
+  assert.strictEqual(form.status, 200);
+  assert.strictEqual(await form.text(), 'Hi');
+});
+
+test('malformed percent-encoding gives 400 without paths', async () => {
+  const res = await new Promise((resolve, reject) => {
+    http.get(base + '/%E0%A4%A', (r) => {
+      let b = ''; r.on('data', (c) => { b += c; }); r.on('end', () => resolve({ status: r.statusCode, body: b }));
+    }).on('error', reject);
+  });
+  assert.strictEqual(res.status, 400);
+  assert.ok(!res.body.includes('/home'), res.body);
+  assert.ok(!res.body.includes(__dirname), res.body);
+  assert.match(JSON.parse(res.body).error, /percent-encoding/);
 });
