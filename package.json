@@ -1,12 +1,13 @@
 {
-  "name": "data-format-converter",
+  "name": "dataformatconverter",
   "version": "1.0.0",
-  "description": "Web app to convert between hex, binary, Base64, JSON and BER-TLV, with a hex editor and download endpoint.",
+  "private": true,
+  "description": "Data format converter via web based applications that can be deployed via local containers, totally offline.",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
     "test": "node --test test/*.test.js"
   },
-  "engines": { "node": ">=18" },
+  "engines": { "node": ">=22" },
   "license": "MIT"
 }

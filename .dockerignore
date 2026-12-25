@@ -4,3 +4,6 @@ node_modules
 Dockerfile
 .dockerignore
 README.md
+docs
+.github
+LICENSE
