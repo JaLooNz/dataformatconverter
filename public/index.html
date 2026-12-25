@@ -15,6 +15,7 @@
       <button class="tab" data-tab="hexeditor" role="tab">Hex editor</button>
       <button class="tab" data-tab="apdu" role="tab">APDU / Card</button>
       <button class="tab" data-tab="tlv" role="tab">TLV</button>
+      <button class="tab" data-tab="structure" role="tab">Structure</button>
       <button class="tab" data-tab="json" role="tab">JSON</button>
       <button class="tab" data-tab="download" role="tab">Download</button>
     </nav>
@@ -108,10 +109,18 @@
         </label>
         <button id="apduFromInput">Use Convert input</button>
         <label class="muted"><input type="checkbox" id="apduAllBits"> show unset bits</label>
+        <label class="muted"><input type="checkbox" id="apduShowBytes" checked> show bytes</label>
       </div>
       <textarea id="apduInput" spellcheck="false" placeholder="Paste a command or response APDU, a trace (lines starting with &gt; and &lt;), TLV, an ATR, ATS, ATQA/SAK, an ISO 14443 frame or a data element value"></textarea>
       <p class="muted">Decodes ISO/IEC 7816-3/-4, ISO/IEC 14443-3/-4, GlobalPlatform and EMV (contact and contactless) structures, with tag names and bitmaps. Ctrl+Enter decodes.</p>
-      <div id="apduOut" class="field-tree"></div>
+      <div id="apduView" class="decode-view" hidden>
+        <div id="apduOut" class="field-tree"></div>
+        <aside id="apduHexPane" class="hex-pane" aria-label="Bytes of the decoded data">
+          <p id="apduHexCap" class="hex-cap muted"></p>
+          <div id="apduHex" class="hexview-host"></div>
+          <p id="apduHexStatus" class="hex-status muted" aria-live="polite"></p>
+        </aside>
+      </div>
     </section>
 
     <!-- TLV -->
@@ -130,9 +139,9 @@
             <label class="muted"><input type="checkbox" id="tlvNamed" checked> name and interpret tags</label>
             <button id="tlvDecodeBtn" class="primary">Decode</button>
             <button id="tlvFromInput">Use Convert input</button>
+            <label class="muted"><input type="checkbox" id="tlvShowBytes" checked> show bytes</label>
           </div>
           <textarea id="tlvInput" spellcheck="false" placeholder="6F1A840E315041592E5359532E4444463031A5088801025F2D02656E"></textarea>
-          <div id="tlvTree" class="tlv-tree"></div>
         </div>
         <div>
           <h3>Encode (JSON structure)</h3>
@@ -145,6 +154,14 @@
           <div class="out-head"><h3>Encoded hex</h3><button class="copy" data-copy="tlvEncoded">Copy</button></div>
           <textarea id="tlvEncoded" readonly spellcheck="false"></textarea>
         </div>
+      </div>
+      <div id="tlvView" class="decode-view" hidden>
+        <div id="tlvTree" class="field-tree"></div>
+        <aside id="tlvHexPane" class="hex-pane" aria-label="Bytes of the decoded TLV">
+          <p id="tlvHexCap" class="hex-cap muted"></p>
+          <div id="tlvHex" class="hexview-host"></div>
+          <p id="tlvHexStatus" class="hex-status muted" aria-live="polite"></p>
+        </aside>
       </div>
     </section>
 
@@ -165,6 +182,32 @@
       </div>
       <textarea id="jsonText" class="tall" spellcheck="false" placeholder='{"paste":"JSON here"}'></textarea>
       <p id="jsonWarn" class="muted json-warn" hidden></p>
+    </section>
+
+    <!-- Structure (Kaitai Struct formats) -->
+    <section id="tab-structure" class="panel">
+      <div class="row">
+        <label>Format
+          <select id="stFormat">
+            <option value="auto">Auto-detect</option>
+          </select>
+        </label>
+        <button id="stParse" class="primary">Parse</button>
+        <label class="file-btn">Load file<input type="file" id="stFile" hidden></label>
+        <label class="muted"><input type="checkbox" id="stShowBytes" checked> show bytes</label>
+      </div>
+      <p id="stInfo" class="muted st-info" aria-live="polite"></p>
+      <div id="stDetected" class="st-detected"></div>
+      <div id="stErrors" class="st-errors" aria-live="polite"></div>
+      <div id="stView" class="decode-view" hidden>
+        <div id="stTree" class="field-tree"></div>
+        <aside id="stHexPane" class="hex-pane" aria-label="Bytes of the file">
+          <p id="stHexCap" class="hex-cap muted"></p>
+          <div id="stHex" class="hexview-host"></div>
+          <p id="stHexStatus" class="hex-status muted" aria-live="polite"></p>
+        </aside>
+      </div>
+      <p class="muted">Identifies the format of the current buffer (the Convert tab / hex editor bytes) by its signature and parses it into fields with byte ranges, using Kaitai Struct (kaitai.io) format specifications from kaitai_struct_formats (permissively licensed ones only; see <code>public/lib/kaitai/LICENSES.md</code>). Everything runs locally in the browser.</p>
     </section>
 
     <!-- Download -->
@@ -203,6 +246,15 @@ curl -X POST http://localhost:8080/api/download \
   <script src="lib/dec-gp.js"></script>
   <script src="lib/dec-14443.js"></script>
   <script src="lib/dec-core.js"></script>
+  <script src="lib/field-offsets.js"></script>
+  <script src="lib/fieldtree.js"></script>
+  <script src="lib/hexview.js"></script>
   <script src="app.js"></script>
+  <script src="lib/kaitai/KaitaiStream.js"></script>
+  <script src="lib/kaitai/inflate.js"></script>
+  <script src="lib/kaitai/format-index.js"></script>
+  <script src="lib/kaitai/registry.js"></script>
+  <script src="lib/kaitai/structure-core.js"></script>
+  <script src="structure.js"></script>
 </body>
 </html>
