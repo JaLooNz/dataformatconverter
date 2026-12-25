@@ -205,6 +205,8 @@ jobs:
       contents: write
     env:
       VERSION: ${{ needs.image.outputs.version }}
+      # Job outputs derived from secrets are dropped by GitHub, so read the username here.
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
     steps:
       - uses: actions/checkout@v4
 
@@ -227,6 +229,11 @@ jobs:
             echo '```'
             echo "docker pull ghcr.io/${owner}/${IMAGE_NAME}:${VERSION}"
             echo "docker pull ghcr.io/${owner}/${IMAGE_NAME}:latest"
+            if [ -n "${DOCKERHUB_USERNAME}" ]; then
+              dh="docker.io/$(echo "${DOCKERHUB_USERNAME}" | tr '[:upper:]' '[:lower:]')/${IMAGE_NAME}"
+              echo "docker pull ${dh}:${VERSION}"
+              echo "docker pull ${dh}:latest"
+            fi
             echo '```'
             echo
             echo "Commit ${GITHUB_SHA}. Multi-arch (linux/amd64, linux/arm64), with SBOM and SLSA provenance attestations attached to the image."

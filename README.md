@@ -112,12 +112,12 @@ Environment variables:
 
 ## Run with Docker
 
-Prebuilt images (linux/amd64 and linux/arm64) are published by GitHub Actions on every push to `main` and on version tags:
+Prebuilt images (linux/amd64 and linux/arm64) are published by GitHub Actions on every push to `main`, tagged `latest` and with the release date (`yy.mm.dd`):
 
 ```sh
 docker run --rm -p 127.0.0.1:8080:8080 ghcr.io/jaloonz/dataformatconverter:latest
 # or from Docker Hub
-docker run --rm -p 127.0.0.1:8080:8080 docker.io/<dockerhub-user>/dataformatconverter:latest
+docker run --rm -p 127.0.0.1:8080:8080 docker.io/jaloonz/dataformatconverter:latest
 # open http://localhost:8080
 ```
 
@@ -162,7 +162,7 @@ npm run test:e2e
 When both pass, the workflow builds a multi-arch image and pushes it to:
 
 - **GitHub Container Registry**: `ghcr.io/jaloonz/dataformatconverter`. This uses the built-in `GITHUB_TOKEN`, so no setup is needed.
-- **Docker Hub**: `docker.io/<DOCKERHUB_USERNAME>/dataformatconverter`. Add the repository secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` (a Docker Hub access token) under *Settings → Secrets and variables → Actions*. Until they exist, this push is skipped and the ghcr.io push still runs.
+- **Docker Hub**: [`docker.io/jaloonz/dataformatconverter`](https://hub.docker.com/r/jaloonz/dataformatconverter). This uses the repository secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` (a Docker Hub access token). If they are removed, this push is skipped and the ghcr.io push still runs. The Docker Hub description is updated from this README on each push to `main`.
 
 Each build is also scanned with [Trivy](https://trivy.dev/): results go to the repository's *Security → Code scanning* page, and the build fails on fixable critical or high vulnerabilities. Base images are pinned by digest, and [Renovate](https://docs.renovatebot.com/) (`renovate.json`) opens weekly pull requests to refresh those digests and the GitHub Actions versions.
 
@@ -174,6 +174,7 @@ Releases are named by date, `yy.mm.dd`, and listed in [CHANGELOG.md](CHANGELOG.m
 
 ```sh
 docker pull ghcr.io/jaloonz/dataformatconverter:26.12.25
+docker pull docker.io/jaloonz/dataformatconverter:26.12.25
 docker buildx imagetools inspect ghcr.io/jaloonz/dataformatconverter:26.12.25 --format '{{ json .SBOM }}'
 docker buildx imagetools inspect ghcr.io/jaloonz/dataformatconverter:26.12.25 --format '{{ json .Provenance }}'
 ```
