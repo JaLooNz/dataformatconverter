@@ -62,8 +62,10 @@ Where a meaning is payment-scheme proprietary or edition-dependent, it is labell
 
 - **Convert**: auto-detects or lets you choose the input format and shows the same bytes as hex, Base64 (standard or URL-safe), binary, UTF-8 text and pretty-printed JSON. Large files (MBs) are shown as previews with "Show all" and full-size Copy.
 - **Hex editor**: offset, hex and ASCII columns; overwrite and insert modes, undo/redo, go-to-offset, paging for large buffers. Edits flow back to the Convert tab.
+- **Compare**: side-by-side byte diff of two inputs (hex, Base64, binary, text, a file or the buffer). Aligned mode (Myers diff, `public/lib/diff.js`) shows changed, inserted and deleted bytes with gaps; positional mode compares the same offsets. Synchronised, virtualised hex + ASCII panes handle several MB, with a summary, Next / Previous difference (n / p) and a clickable list of difference ranges. Very different inputs fall back to positional, and the summary says so.
 - **APDU / Card**: the decoders above, with auto-detect (it lists the alternatives), a decoder picker, single data elements by tag, and built-in examples.
 - **Structure**: identifies file formats by their magic bytes and parses them into a field tree using [Kaitai Struct](https://kaitai.io/) specs (76 formats: images, archives, executables, file systems, media, network captures, fonts and more). Parsing runs offline in a Web Worker with time and size limits. See [public/lib/kaitai/README.md](public/lib/kaitai/README.md) for the format list and licensing.
+- **EMV crypto** (test keys only; computed in the browser, keys never stored or sent): DES / TDES / AES ECB and CBC, ISO 9797-1 padding 1 / 2, retail MAC and CBC-MAC (ISO 9797-1 alg. 3 / 1), AES and TDES CMAC, KCVs, key components (XOR) and parity, EMV ICC master key derivation (Book 2 options A and B), session keys (EMV common session key, Mastercard SKD), ARQC / TC / AAC with a CDOL1 data builder, ARPC methods 1 and 2, ISO 9564 PIN blocks (formats 0-4), Visa CVV / CVC. Each section shows its intermediate values and has an example (`public/lib/emv-crypto.js`, tested against FIPS 197, SP 800-38B, ISO 9797-1 and other published vectors).
 - **ASN.1**: certificate, key, CSR and CRL viewer for PEM / DER / BER (`public/lib/dec-asn1.js`), with a summary line ("X.509 v3 certificate, RSA 2048, CN=example.com, expires …"), fingerprints, DER strictness warnings and a field tree linked to a hex pane. Malformed input is reported, not thrown; nesting depth and element count are capped.
 - **Byte highlighting**: in the APDU / Card, TLV, Structure and ASN.1 tabs, clicking a decoded field highlights its bytes in a hex pane, and hovering a byte shows the field it belongs to.
 - **TLV**: BER-TLV decoder with tag names and interpretation, and an encoder that builds TLV from a JSON structure.
@@ -219,6 +221,7 @@ public/lib/dec-gp.js       GlobalPlatform commands and data objects
 public/lib/dec-14443.js    ISO 14443-3/-4 frames and CRCs
 public/lib/dec-8583.js     ISO 8583 messages (MTI, bitmaps, data elements, DE 55 EMV data)
 public/lib/dec-asn1.js     ASN.1 BER/DER parser, PEM, X.509 / PKCS describer (ASN.1 tab: public/asn1.js)
+public/lib/diff.js         Byte diff (Myers O(ND) with limits, positional mode) (Compare tab: public/diff.js)
 docs/DECODER-CONTRACT.md   How decoder modules plug into the core
 public/style.css     Styles (light and dark)
 Dockerfile           Multi-stage build (test, then distroless runtime)

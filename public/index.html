@@ -14,7 +14,9 @@
     <nav class="tabs" role="tablist" aria-label="Tools">
       <button class="tab active" data-tab="convert" role="tab" id="tabbtn-convert" aria-controls="tab-convert" aria-selected="true">Convert</button>
       <button class="tab" data-tab="hexeditor" role="tab" id="tabbtn-hexeditor" aria-controls="tab-hexeditor" aria-selected="false" tabindex="-1">Hex editor</button>
+      <button class="tab" data-tab="compare" role="tab" id="tabbtn-compare" aria-controls="tab-compare" aria-selected="false" tabindex="-1">Compare</button>
       <button class="tab" data-tab="apdu" role="tab" id="tabbtn-apdu" aria-controls="tab-apdu" aria-selected="false" tabindex="-1">APDU / Card</button>
+      <button class="tab" data-tab="emvcrypto" role="tab" id="tabbtn-emvcrypto" aria-controls="tab-emvcrypto" aria-selected="false" tabindex="-1">EMV crypto</button>
       <button class="tab" data-tab="tlv" role="tab" id="tabbtn-tlv" aria-controls="tab-tlv" aria-selected="false" tabindex="-1">TLV</button>
       <button class="tab" data-tab="structure" role="tab" id="tabbtn-structure" aria-controls="tab-structure" aria-selected="false" tabindex="-1">Structure</button>
       <button class="tab" data-tab="asn1" role="tab" id="tabbtn-asn1" aria-controls="tab-asn1" aria-selected="false" tabindex="-1">ASN.1</button>
@@ -151,6 +153,86 @@
       </div>
     </section>
 
+    <!-- Compare: side-by-side byte diff (diff.js, lib/diff.js) -->
+    <section id="tab-compare" class="panel" role="tabpanel" aria-labelledby="tabbtn-compare" tabindex="0">
+      <h2 class="visually-hidden">Compare</h2>
+      <div class="cmp-inputs">
+        <div class="cmp-input" role="group" aria-labelledby="cmpTitleA">
+          <h3 id="cmpTitleA">A (original)</h3>
+          <div class="row">
+            <label>Format
+              <select id="cmpFmtA">
+                <option value="auto">Auto-detect</option>
+                <option value="hex">Hex</option>
+                <option value="base64">Base64</option>
+                <option value="binary">Binary</option>
+                <option value="text">Text (UTF-8)</option>
+              </select>
+            </label>
+            <label class="file-btn">Load file<input type="file" id="cmpFileA" class="visually-hidden"></label>
+            <button id="cmpBufA" type="button" title="Use the current buffer (Convert tab / hex editor bytes) as A">Use buffer</button>
+            <span id="cmpDetA" class="muted"></span>
+          </div>
+          <textarea id="cmpInA" aria-label="Data A (hex, Base64, binary or text)" aria-describedby="cmpErrA" spellcheck="false" placeholder="Paste hex, Base64, binary or text for A"></textarea>
+          <p id="cmpErrA" class="field-error" role="alert"></p>
+          <p id="cmpNoteA" class="muted" hidden></p>
+        </div>
+        <div class="cmp-input" role="group" aria-labelledby="cmpTitleB">
+          <h3 id="cmpTitleB">B (changed)</h3>
+          <div class="row">
+            <label>Format
+              <select id="cmpFmtB">
+                <option value="auto">Auto-detect</option>
+                <option value="hex">Hex</option>
+                <option value="base64">Base64</option>
+                <option value="binary">Binary</option>
+                <option value="text">Text (UTF-8)</option>
+              </select>
+            </label>
+            <label class="file-btn">Load file<input type="file" id="cmpFileB" class="visually-hidden"></label>
+            <button id="cmpBufB" type="button" title="Use the current buffer (Convert tab / hex editor bytes) as B">Use buffer</button>
+            <span id="cmpDetB" class="muted"></span>
+          </div>
+          <textarea id="cmpInB" aria-label="Data B (hex, Base64, binary or text)" aria-describedby="cmpErrB" spellcheck="false" placeholder="Paste hex, Base64, binary or text for B"></textarea>
+          <p id="cmpErrB" class="field-error" role="alert"></p>
+          <p id="cmpNoteB" class="muted" hidden></p>
+        </div>
+      </div>
+      <div class="row">
+        <button id="cmpCompare" type="button" class="primary">Compare</button>
+        <button id="cmpSwap" type="button">Swap A and B</button>
+        <label>Mode
+          <select id="cmpMode">
+            <option value="aligned">Aligned (finds insertions and deletions)</option>
+            <option value="positional">Positional (same offsets)</option>
+          </select>
+        </label>
+        <button id="cmpPrev" type="button" title="Previous difference (p)" disabled>Previous difference</button>
+        <button id="cmpNext" type="button" title="Next difference (n)" disabled>Next difference</button>
+      </div>
+      <p id="cmpSummary" class="asn1-summary" aria-live="polite"></p>
+      <p id="cmpFallback" class="muted note-box" hidden></p>
+      <div id="cmpView" hidden>
+        <p class="cmp-legend muted"><span><span class="cmp-key df-rep">AB</span> changed (wavy underline)</span><span><span class="cmp-key df-ins">AB</span> inserted in B (boxed)</span><span><span class="cmp-key df-del">AB</span> deleted from A (struck through)</span><span><span class="cmp-key df-gap">··</span> gap</span><span><span class="cmp-key">•</span> row with a difference</span><span><span class="cmp-key">▶</span> current difference</span></p>
+        <div class="cmp-panes">
+          <div class="cmp-pane"><h3>A</h3><div id="cmpPaneA" class="cmp-host"></div></div>
+          <div class="cmp-pane"><h3>B</h3><div id="cmpPaneB" class="cmp-host"></div></div>
+        </div>
+        <p id="cmpCur" class="hex-status muted" aria-live="polite"></p>
+        <div id="cmpListWrap">
+          <h3 id="cmpListTitle">Differences</h3>
+          <p id="cmpListNote" class="muted"></p>
+          <div class="cmp-list-wrap" tabindex="0" role="region" aria-labelledby="cmpListTitle">
+            <table class="he-table cmp-table" aria-labelledby="cmpListTitle">
+              <thead><tr><th scope="col">#</th><th scope="col">Kind</th><th scope="col">Offset A</th><th scope="col">Offset B</th><th scope="col">Length</th></tr></thead>
+              <tbody id="cmpList"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <p class="muted">Compares two byte strings. <b>Aligned</b> mode finds the smallest set of inserted, deleted and changed bytes (Myers diff) and lines the two sides up, leaving gaps; very different inputs fall back to a positional compare, and the summary says so. <b>Positional</b> mode compares the bytes at the same offsets. Both panes scroll together. Next / Previous difference (or the n / p keys while this tab has focus, outside the text boxes) step through the differences; click a row in the list or a highlighted byte to jump to it. Ctrl+Enter in a text box compares. Everything runs locally in the browser.</p>
+    </section>
+
     <!-- APDU / card data -->
     <section id="tab-apdu" class="panel" role="tabpanel" aria-labelledby="tabbtn-apdu" tabindex="0">
       <h2 class="visually-hidden">APDU / card data</h2>
@@ -179,6 +261,17 @@
           <p id="apduHexStatus" class="hex-status muted" aria-live="polite"></p>
         </aside>
       </div>
+    </section>
+
+    <!-- EMV crypto (emv-crypto.js, lib/emv-crypto.js): sections are built by the script -->
+    <section id="tab-emvcrypto" class="panel" role="tabpanel" aria-labelledby="tabbtn-emvcrypto" tabindex="0">
+      <h2 class="visually-hidden">EMV crypto</h2>
+      <div class="row ec-top">
+        <p class="ec-warning" id="ecWarning"><strong>For test keys only. Nothing leaves your browser.</strong> Keys stay in these fields: they are not stored, sent or logged. Clear keys empties them and every result.</p>
+        <button id="ecClearKeys" type="button">Clear keys</button>
+        <span id="ecClearStatus" class="muted" aria-live="polite"></span>
+      </div>
+      <div id="ecSections" class="ec-sections"></div>
     </section>
 
     <!-- TLV -->
@@ -379,6 +472,10 @@ curl -X POST http://localhost:8080/api/download \
   <script src="structure.js"></script>
   <script src="lib/dec-asn1.js"></script>
   <script src="asn1.js"></script>
+  <script src="lib/diff.js"></script>
+  <script src="diff.js"></script>
+  <script src="lib/emv-crypto.js"></script>
+  <script src="emv-crypto.js"></script>
   <script src="drop.js"></script>
 </body>
 </html>

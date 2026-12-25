@@ -28,6 +28,21 @@ const FILL = {
     await page.setInputFiles('#stFile', { name: 'tiny.png', mimeType: 'image/png', buffer: makePng(2, 2) });
     await expect(page.locator('#stTree [role=tree]')).toBeVisible({ timeout: 15000 });
   },
+  async compare(page) {
+    await page.fill('#cmpInA', '00 11 22 33 44 55 66 77');
+    await page.fill('#cmpInB', '00 11 99 33 44 AA BB 55 66 77');
+    await page.click('#cmpCompare');
+    await page.click('#cmpNext');
+    await expect(page.locator('#cmpList tr[aria-current="true"]')).toHaveCount(1);
+  },
+  async emvcrypto(page) {
+    // Open every section and run its example, so outputs and intermediate values are scanned too.
+    for (const d of await page.locator('#tab-emvcrypto details.ec-sec').all()) {
+      if (!(await d.evaluate((e) => e.open))) await d.locator('> summary').click();
+      await d.locator('button[id$="-example"]').click();
+    }
+    await expect(page.locator('#ec-cvv-out-cvv')).toHaveValue('561');
+  },
   async json(page) { await page.fill('#jsonText', '{"a":1,}'); await page.click('#jsonFormat'); await expect(page.locator('#jsonError')).not.toBeEmpty(); },
 };
 

@@ -27,8 +27,9 @@
 
   const TAB_TITLES = {
     hexeditor: 'Hex editor', structure: 'Structure', tlv: 'TLV', apdu: 'APDU / Card', asn1: 'ASN.1', json: 'JSON', convert: 'Convert',
+    compareA: 'Compare A', compareB: 'Compare B',
   };
-  const CHOOSER_ORDER = ['hexeditor', 'structure', 'tlv', 'apdu', 'asn1', 'json', 'convert'];
+  const CHOOSER_ORDER = ['hexeditor', 'structure', 'tlv', 'apdu', 'asn1', 'json', 'convert', 'compareA', 'compareB'];
 
   // Same rule as app.js looksLikeTrace (used when app.js does not expose it).
   const TRACE_LINE_RE = /^(>|<|-?>|<-?|c-?apdu|r-?apdu|tx|rx|cmd|rsp|command|response)/i;
@@ -244,6 +245,7 @@
 
     function tabAvailable(tab) {
       if (tab === 'asn1') return !!asn1Env();
+      if (tab === 'compareA' || tab === 'compareB') return !!(win.AppPanels && win.AppPanels.compare);
       return !!doc.querySelector('.tab[data-tab="' + tab + '"]');
     }
     // Why a tab cannot show this file ('' when it can).
@@ -295,6 +297,8 @@
         if (d.tab === 'tlv') p.tlv.load(d.tlvText, d.tlvFormat);
         else if (d.text !== null) p.tlv.load(d.text.trim(), 'auto');
         else p.tlv.load(hexOf(Codec, c.u8), 'hex');
+      } else if (tab === 'compareA' || tab === 'compareB') {
+        p.compare[tab === 'compareA' ? 'loadA' : 'loadB'](c.u8, c.name); // the shared buffer is left as it is
       } else if (tab === 'asn1') {
         p.loadFile(c.u8, c.name);
         win.Asn1Panel.load(c.u8, c.name);
@@ -429,7 +433,7 @@
     choose.addEventListener('click', (e) => {
       const b = e.target.closest && e.target.closest('.drop-pick');
       if (!b || b.disabled || !current) return;
-      if (b.dataset.tab === current.tab) { P().showTab(current.tab); return; }
+      if (b.dataset.tab === current.tab) { P().showTab(/^compare/.test(current.tab) ? 'compare' : current.tab); return; }
       const c = current;
       openAndReport(b.dataset.tab, c, false);
       const again = choose.querySelector('.drop-pick[data-tab="' + c.tab + '"]');
