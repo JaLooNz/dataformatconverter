@@ -2,7 +2,8 @@
 
 # ---- Stage 1: test ----
 # Runs the test suite so a broken build never produces an image.
-FROM node:22-alpine AS test
+# Runs on the build machine's own architecture (no QEMU), since the app is plain JS.
+FROM --platform=$BUILDPLATFORM node:22-alpine AS test
 WORKDIR /app
 COPY package.json ./
 COPY server.js ./
