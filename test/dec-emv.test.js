@@ -312,3 +312,11 @@ test('integration with dec-core', { skip: !fs.existsSync(corePath) && 'dec-core.
   const bm = d.decodeAs('iso8583-bitmap', H('7234054128C28805'));
   assert.ok(JSON.stringify(bm).includes('Track 2 data'));
 });
+
+test('Track 2 with a long F run decodes quickly', () => {
+  const U = require('../public/lib/decode-util.js');
+  const t0 = Date.now();
+  assert.strictEqual(U.cn(new Uint8Array(200000).fill(0xFF)), '');
+  assert.strictEqual(U.trimTrailing('12FF', 'F'), '12');
+  assert.ok(Date.now() - t0 < 500);
+});

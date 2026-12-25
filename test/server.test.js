@@ -160,3 +160,36 @@ test('malformed percent-encoding gives 400 without paths', async () => {
   assert.ok(!res.body.includes(__dirname), res.body);
   assert.match(JSON.parse(res.body).error, /percent-encoding/);
 });
+
+
+test('download rejects cross-site requests but allows same-origin and curl-like clients', async () => {
+  const body = new URLSearchParams({ data: 'SGk=', filename: 'a.bin' });
+  const cross = await fetch(base + '/api/download', { method: 'POST', body, headers: { 'Sec-Fetch-Site': 'cross-site' } });
+  assert.strictEqual(cross.status, 403);
+  const sameSite = await fetch(base + '/api/download', { method: 'POST', body, headers: { 'Sec-Fetch-Site': 'same-site' } });
+  assert.strictEqual(sameSite.status, 403);
+  const foreign = await fetch(base + '/api/download', { method: 'POST', body, headers: { Origin: 'http://evil.example' } });
+  assert.strictEqual(foreign.status, 403);
+  const nullOrigin = await fetch(base + '/api/download', { method: 'POST', body, headers: { Origin: 'null' } });
+  assert.strictEqual(nullOrigin.status, 403);
+  const same = await fetch(base + '/api/download', { method: 'POST', body, headers: { 'Sec-Fetch-Site': 'same-origin', Origin: 'null' } });
+  assert.strictEqual(same.status, 200);
+  assert.match(same.headers.get('content-security-policy'), /sandbox/);
+  const plain = await fetch(base + '/api/download', { method: 'POST', body });
+  assert.strictEqual(plain.status, 200);
+});
+
+test('crafted base64 padding does not block the server', async () => {
+  const data = 'A' + '='.repeat(4000) + '!'; // under the 4096-byte test limit
+  const t0 = Date.now();
+  const res = await fetch(base + '/api/download', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ data }) });
+  assert.strictEqual(res.status, 400);
+  assert.ok(Date.now() - t0 < 1000, 'took ' + (Date.now() - t0) + ' ms');
+});
+
+test('bidi control characters are removed from filenames', async () => {
+  const res = await fetch(base + '/api/download?filename=' + encodeURIComponent('invoice\u202Efdp.exe'), {
+    method: 'POST', body: Buffer.from([1]), headers: { 'Content-Type': 'application/octet-stream' },
+  });
+  assert.match(res.headers.get('content-disposition'), /filename="invoicefdp.exe"/);
+});

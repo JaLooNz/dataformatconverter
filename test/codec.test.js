@@ -273,3 +273,14 @@ test('toBytes json returns the exact input text bytes after validating', () => {
   assert.strictEqual(C.bytesToText(C.toBytes('{"a":1}')), '{"a":1}');
   assert.throws(() => C.toBytes('{"a":1,}', 'json'), /Trailing comma/);
 });
+
+test('crafted inputs run in linear time (no regex backtracking)', () => {
+  let t0 = Date.now();
+  assert.throws(() => C.base64ToBytes('A' + '='.repeat(2000000) + '!'));
+  assert.ok(Date.now() - t0 < 500, 'base64 padding took ' + (Date.now() - t0) + ' ms');
+  t0 = Date.now();
+  C.analyzeJson('[1.' + '0'.repeat(1000000) + '1]');
+  assert.ok(Date.now() - t0 < 1000, 'JSON number took ' + (Date.now() - t0) + ' ms');
+  assert.strictEqual(C.trimTrailing('ab===', '='), 'ab');
+  assert.strictEqual(C.bytesToBase64(Uint8Array.from([1]), true), 'AQ');
+});

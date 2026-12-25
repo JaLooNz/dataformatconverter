@@ -126,6 +126,13 @@ docker run --rm -p 127.0.0.1:3000:3000 -e PORT=3000 -e MAX_BODY_BYTES=52428800 d
 
 Tags: `latest` (default branch), `sha-<commit>`, and `1.2.3` / `1.2` for `v1.2.3` git tags. Pull requests build the image but don't push it.
 
+## Security
+
+- The page loads nothing from other origins and runs under a strict Content-Security-Policy (`script-src 'self'`, no inline code, `frame-ancestors 'none'`, `object-src 'none'`, `base-uri 'none'`).
+- `/api/download` only accepts requests from the app's own page (`Sec-Fetch-Site: same-origin`) or from non-browser clients such as curl. Other websites get `403`, so they can't push files to you through the app or tie up the server. Downloads are always `application/octet-stream` with `nosniff` and a `sandbox` CSP. Filenames are stripped of path separators, control characters and bidi overrides.
+- Request bodies are capped (`MAX_BODY_BYTES`, `413` when exceeded), slow clients time out, and parsers run in linear time on crafted input.
+- Bind the container to `127.0.0.1` (as in the examples above) unless you want other devices on your network to reach it.
+
 ## API
 
 ### `POST /api/download`
