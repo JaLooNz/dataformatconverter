@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Data Format Converter</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Data Format Converter</h1>
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="convert" role="tab">Convert</button>
+      <button class="tab" data-tab="hexeditor" role="tab">Hex editor</button>
+      <button class="tab" data-tab="apdu" role="tab">APDU / Card</button>
+      <button class="tab" data-tab="tlv" role="tab">TLV</button>
+      <button class="tab" data-tab="json" role="tab">JSON</button>
+      <button class="tab" data-tab="download" role="tab">Download</button>
+    </nav>
+  </header>
+
+  <main>
+    <!-- Shared status line -->
+    <div id="status" class="status" role="status" aria-live="polite"></div>
+
+    <!-- Convert -->
+    <section id="tab-convert" class="panel active">
+      <div class="row">
+        <label>Input format
+          <select id="inFormat">
+            <option value="auto">Auto-detect</option>
+            <option value="hex">Hex</option>
+            <option value="binary">Binary</option>
+            <option value="base64">Base64</option>
+            <option value="json">JSON</option>
+            <option value="text">Text (UTF-8)</option>
+          </select>
+        </label>
+        <label class="file-btn">Load file<input type="file" id="fileInput" hidden></label>
+        <button id="convertBtn" class="primary">Convert</button>
+        <button id="clearBtn">Clear</button>
+        <span id="detected" class="muted"></span>
+      </div>
+      <textarea id="input" spellcheck="false" placeholder="Paste hex, binary, Base64, JSON, TLV hex or text here..."></textarea>
+      <p id="inputNote" class="muted note-box" hidden></p>
+
+      <div class="outputs">
+        <div class="out">
+          <div class="out-head"><h3>Hex</h3>
+            <label class="muted"><input type="checkbox" id="hexSpaced" checked> spaced</label>
+            <button class="copy" data-copy="outHex">Copy</button></div>
+          <textarea id="outHex" readonly spellcheck="false"></textarea>
+        </div>
+        <div class="out">
+          <div class="out-head"><h3>Base64</h3>
+            <label class="muted"><input type="checkbox" id="b64Url"> URL-safe</label>
+            <button class="copy" data-copy="outB64">Copy</button></div>
+          <textarea id="outB64" readonly spellcheck="false"></textarea>
+        </div>
+        <div class="out">
+          <div class="out-head"><h3>Binary</h3><button class="copy" data-copy="outBin">Copy</button></div>
+          <textarea id="outBin" readonly spellcheck="false"></textarea>
+        </div>
+        <div class="out">
+          <div class="out-head"><h3>Text (UTF-8)</h3><button class="copy" data-copy="outText">Copy</button></div>
+          <textarea id="outText" readonly spellcheck="false"></textarea>
+        </div>
+        <div class="out wide">
+          <div class="out-head"><h3>JSON</h3><button class="copy" data-copy="outJson">Copy</button></div>
+          <textarea id="outJson" readonly spellcheck="false"></textarea>
+        </div>
+      </div>
+      <p class="muted" id="byteCount" aria-live="polite"></p>
+    </section>
+
+    <!-- Hex editor -->
+    <section id="tab-hexeditor" class="panel">
+      <div class="row">
+        <button id="heFromInput" title="Parse the Convert input box into the buffer">Load from Convert input</button>
+        <button id="heShowConvert" title="Switch to the Convert tab (it always shows the current buffer)">Show in Convert</button>
+        <button id="heMode" aria-pressed="false" title="Toggle insert / overwrite (Insert key)">Insert mode: off</button>
+        <button id="heCol" title="Switch between the hex and ASCII column (Alt+Left / Alt+Right)"><span data-c="hex">Hex</span> | <span data-c="asc">ASCII</span></button>
+        <button id="heUndo" title="Undo (Ctrl+Z)" disabled>Undo</button>
+        <button id="heRedo" title="Redo (Ctrl+Y or Ctrl+Shift+Z)" disabled>Redo</button>
+        <button id="heInsert" title="Insert a 00 byte at the cursor">Insert byte</button>
+        <button id="heDelete" title="Delete the byte at the cursor (Delete)">Delete byte</button>
+        <button id="heAppend" title="Add a 00 byte at the end">Append 00</button>
+        <label>Go to offset <input id="heGoto" class="small" placeholder="0x0"></label>
+      </div>
+      <p id="heInfo" class="muted he-info"></p>
+      <p class="muted">Click a byte in the hex or ASCII column and type. <b>Overwrite</b> mode (default) replaces bytes and never grows the data; <b>Insert</b> mode (Insert key or button) inserts at the cursor. Arrows / PageUp / PageDown / Home / End move, Ctrl+Home / Ctrl+End jump to the start / end, Alt+Left / Alt+Right switch hex / ASCII column, Backspace moves left (in insert mode: deletes the previous byte), Delete removes the byte at the cursor, Ctrl+Z / Ctrl+Y undo / redo, Tab leaves the editor. Edits update the Convert tab automatically.</p>
+      <div id="hexEditor" class="hex-editor" tabindex="0"></div>
+    </section>
+
+    <!-- APDU / card data -->
+    <section id="tab-apdu" class="panel">
+      <div class="row">
+        <label>Decode as
+          <select id="apduMode"></select>
+        </label>
+        <label id="apduTagWrap" hidden>Tag <input id="apduTag" class="small" placeholder="95"></label>
+        <button id="apduDecodeBtn" class="primary">Decode</button>
+        <label>Example
+          <select id="apduExample">
+            <option value="">Choose...</option>
+          </select>
+        </label>
+        <button id="apduFromInput">Use Convert input</button>
+        <label class="muted"><input type="checkbox" id="apduAllBits"> show unset bits</label>
+      </div>
+      <textarea id="apduInput" spellcheck="false" placeholder="Paste a command or response APDU, a trace (lines starting with &gt; and &lt;), TLV, an ATR, ATS, ATQA/SAK, an ISO 14443 frame or a data element value"></textarea>
+      <p class="muted">Decodes ISO/IEC 7816-3/-4, ISO/IEC 14443-3/-4, GlobalPlatform and EMV (contact and contactless) structures, with tag names and bitmaps. Ctrl+Enter decodes.</p>
+      <div id="apduOut" class="field-tree"></div>
+    </section>
+
+    <!-- TLV -->
+    <section id="tab-tlv" class="panel">
+      <div class="split">
+        <div>
+          <h3>Decode (hex / Base64 input)</h3>
+          <div class="row">
+            <select id="tlvInFormat">
+              <option value="auto">Auto-detect</option>
+              <option value="hex">Hex</option>
+              <option value="base64">Base64</option>
+              <option value="binary">Binary</option>
+            </select>
+            <label class="muted"><input type="checkbox" id="tlvSkipPad" checked> skip 00/FF padding</label>
+            <label class="muted"><input type="checkbox" id="tlvNamed" checked> name and interpret tags</label>
+            <button id="tlvDecodeBtn" class="primary">Decode</button>
+            <button id="tlvFromInput">Use Convert input</button>
+          </div>
+          <textarea id="tlvInput" spellcheck="false" placeholder="6F1A840E315041592E5359532E4444463031A5088801025F2D02656E"></textarea>
+          <div id="tlvTree" class="tlv-tree"></div>
+        </div>
+        <div>
+          <h3>Encode (JSON structure)</h3>
+          <div class="row">
+            <button id="tlvEncodeBtn" class="primary">Encode</button>
+            <button id="tlvToJson">Decoded tree to JSON</button>
+          </div>
+          <textarea id="tlvJson" spellcheck="false" placeholder='[{"tag":"6F","children":[{"tag":"84","value":"A0000000031010"},{"tag":"50","text":"VISA"}]}]'></textarea>
+          <p class="muted">Each node has <code>tag</code> (hex) and one of <code>value</code> (hex), <code>text</code> (UTF-8) or <code>children</code> (array).</p>
+          <div class="out-head"><h3>Encoded hex</h3><button class="copy" data-copy="tlvEncoded">Copy</button></div>
+          <textarea id="tlvEncoded" readonly spellcheck="false"></textarea>
+        </div>
+      </div>
+    </section>
+
+    <!-- JSON -->
+    <section id="tab-json" class="panel">
+      <div class="row">
+        <label>Indent
+          <select id="jsonIndent">
+            <option value="2">2 spaces</option>
+            <option value="4">4 spaces</option>
+            <option value="tab">Tab</option>
+          </select>
+        </label>
+        <button id="jsonFormat" class="primary">Format</button>
+        <button id="jsonMinify">Minify</button>
+        <button id="jsonValidate">Validate</button>
+        <button class="copy" data-copy="jsonText">Copy</button>
+      </div>
+      <textarea id="jsonText" class="tall" spellcheck="false" placeholder='{"paste":"JSON here"}'></textarea>
+      <p id="jsonWarn" class="muted json-warn" hidden></p>
+    </section>
+
+    <!-- Download -->
+    <section id="tab-download" class="panel">
+      <p>Download the current bytes (from the Convert tab or hex editor) as <code>application/octet-stream</code>.</p>
+      <form id="dlForm" method="post" action="api/download" target="_blank">
+        <input type="hidden" name="data" id="dlData">
+        <input type="hidden" name="encoding" value="base64">
+        <div class="row">
+          <label>Filename <input name="filename" id="dlName" value="data.bin"></label>
+          <label>Content-Disposition
+            <select name="disposition" id="dlDisp">
+              <option value="attachment">attachment (save file)</option>
+              <option value="inline">inline (open in browser)</option>
+            </select>
+          </label>
+          <button type="submit" class="primary">Download</button>
+        </div>
+      </form>
+      <p class="muted" id="dlInfo"></p>
+      <details>
+        <summary>API usage</summary>
+<pre>curl -X POST "http://localhost:8080/api/download?filename=out.bin&amp;disposition=attachment" \
+     --data-binary @file.bin -H "Content-Type: application/octet-stream" -OJ
+
+curl -X POST http://localhost:8080/api/download \
+     -H "Content-Type: application/json" \
+     -d '{"data":"48656C6C6F","encoding":"hex","filename":"hello.txt","disposition":"inline"}'</pre>
+      </details>
+    </section>
+  </main>
+
+  <script src="lib/codec.js"></script>
+  <script src="lib/decode-util.js"></script>
+  <script src="lib/dec-emv.js"></script>
+  <script src="lib/dec-gp.js"></script>
+  <script src="lib/dec-14443.js"></script>
+  <script src="lib/dec-core.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

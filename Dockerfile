@@ -1,0 +1,26 @@
+# syntax=docker/dockerfile:1
+
+# ---- Stage 1: test ----
+# Runs the test suite so a broken build never produces an image.
+FROM node:22-alpine AS test
+WORKDIR /app
+COPY package.json ./
+COPY server.js ./
+COPY public ./public
+COPY test ./test
+RUN npm test
+
+# ---- Stage 2: runtime ----
+# Distroless image: Node.js only, no shell or package manager, runs as non-root.
+FROM gcr.io/distroless/nodejs22-debian12:nonroot
+WORKDIR /app
+ENV NODE_ENV=production \
+    PORT=8080 \
+    HOST=0.0.0.0
+COPY --from=test /app/package.json /app/server.js ./
+COPY --from=test /app/public ./public
+EXPOSE 8080
+USER nonroot
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
+  CMD ["/nodejs/bin/node", "-e", "require('http').get('http://127.0.0.1:'+(process.env.PORT||8080)+'/healthz',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
+CMD ["server.js"]

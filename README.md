@@ -1,2 +1,204 @@
-# dataformatconverter
+# Data Format Converter
+
 Data format converter via web based applications that can be deployed via local containers, totally offline.
+
+A small web app with no dependencies for working with binary data. Paste hex, binary, Base64, JSON or text and convert between formats. You can edit bytes in a hex editor, decode smart card APDUs and EMV / GlobalPlatform / ISO 7816 / ISO 14443 data elements bit by bit, decode and encode BER-TLV, format or minify JSON, and download the result as a file. The page loads nothing from the internet, and all conversion and decoding runs in your browser.
+
+![APDU trace decoded field by field](docs/screenshots/apdu-trace.png)
+
+## Screenshots
+
+| | |
+| --- | --- |
+| **Convert**: one input, every representation<br>![Convert](docs/screenshots/convert.png) | **Hex editor**: overwrite/insert modes, undo, paging<br>![Hex editor](docs/screenshots/hex-editor.png) |
+| **APDU / Card**: bitmaps decoded bit by bit (TVR)<br>![TVR bitmap](docs/screenshots/apdu-bitmap.png) | **APDU / Card**: GlobalPlatform secure channel<br>![GlobalPlatform](docs/screenshots/apdu-globalplatform.png) |
+| **TLV**: named tag tree, JSON round trip<br>![TLV](docs/screenshots/tlv.png) | **JSON**: lossless format/minify with warnings<br>![JSON](docs/screenshots/json.png) |
+| **Download**: inline or attachment<br>![Download](docs/screenshots/download.png) | |
+
+## Supported formats
+
+### Conversion table
+
+Rows are the input format, columns the output. ⇄ means both directions (convert there and back with nothing lost), → means one way only, — means not applicable.
+
+| From \ To | Hex | Binary | Base64 / Base64url | UTF-8 text | JSON (pretty / minified) | BER-TLV (tree) | File download |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **Hex** | — | ⇄ | ⇄ | ⇄ | ⇄ ¹ | → decode | → |
+| **Binary** (`0`/`1`, 8 bits per byte) | ⇄ | — | ⇄ | ⇄ | ⇄ ¹ | → decode | → |
+| **Base64 / Base64url** | ⇄ | ⇄ | — | ⇄ | ⇄ ¹ | → decode | → |
+| **UTF-8 text** | ⇄ | ⇄ | ⇄ | — | ⇄ ¹ | → decode | → |
+| **JSON** | ⇄ | ⇄ | ⇄ | ⇄ | ⇄ (format ⇄ minify) | — | → |
+| **TLV JSON structure** ² | → encode | → | → | — | — | ⇄ (tree → JSON → TLV) | → |
+| **Local file** (any type) | → | → | → | → | → ¹ | → decode | ⇄ (re-download) |
+
+¹ Only when the bytes are valid UTF-8 JSON. JSON is reformatted from its tokens, so big numbers (`12345678901234567890`), `1.0`, escapes and duplicate keys are kept exactly. Duplicate keys and numbers JavaScript would round are reported.
+² `[{"tag":"6F","children":[{"tag":"84","value":"A0000000031010"},{"tag":"50","text":"VISA"}]}]`; see [TLV encoder format](#tlv-encoder-format).
+
+Input formats are detected automatically (JSON, binary, hex, Base64, then text) or can be chosen by hand. Hex input may contain spaces, `:`, `,`, `-`, newlines and `0x` prefixes.
+
+### Card and protocol decoders (decode only →)
+
+| Area | Specification | What is decoded |
+| --- | --- | --- |
+| Command APDU | ISO/IEC 7816-4 | CLA (chaining, secure messaging, logical channels 0-19, proprietary class), INS names, P1/P2 per command, Lc/Le for cases 1, 2S, 3S, 4S, 2E, 3E, 4E |
+| Response APDU | ISO/IEC 7816-4 | Every status word (`61XX`, `63CX`, `6CXX` with values), response data by command |
+| Traces | n/a | `>`/`<`, `C-APDU`/`R-APDU`, `TX`/`RX` lines; responses decoded in the context of their command |
+| ATR | ISO/IEC 7816-3 | TS, T0, TA/TB/TC/TD chain (Fi/Di, guard time, T=0/1/15, IFSC/BWI/CWI), historical bytes (compact-TLV), TCK |
+| File control | ISO/IEC 7816-4 | FCI `6F`, FCP `62` (file descriptor, life cycle status), FMD `64`, OIDs |
+| EMV data elements | EMV 4.4 Books 1-4, Contactless Books C-2/C-3 | All Annex A tags; bitmaps for AIP, AUC, TVR, TSI, CVM Results, Terminal Capabilities, Additional Terminal Capabilities, TTQ, CTQ, CID, IAC/TAC; CVM List, AFL, DOLs, Track 1/2 (Luhn check, service code), Issuer Application Data (Visa / M/Chip), amounts, dates, currency and country codes, AIDs |
+| EMV commands | EMV Book 3 §6.5 | SELECT, READ RECORD, GET PROCESSING OPTIONS (format 1/2), GENERATE AC (format 1/2), INTERNAL/EXTERNAL AUTHENTICATE, VERIFY (PIN block), GET DATA, PIN CHANGE/UNBLOCK, APPLICATION/CARD BLOCK, COMPUTE CRYPTOGRAPHIC CHECKSUM, EXCHANGE RELAY RESISTANCE DATA |
+| GlobalPlatform | GP Card Specification 2.3.1, Amendment D (SCP03) | INITIALIZE UPDATE (SCP01/02/03 responses), EXTERNAL AUTHENTICATE security level, INSTALL (every variant), LOAD, DELETE, GET STATUS (TLV and legacy responses, life cycle states, privileges), SET STATUS, PUT KEY, STORE DATA (DGI), CPLC, Card Recognition Data, Key Information Template |
+| Contactless | ISO/IEC 14443-3/-4 | ATQA, SAK, UID (manufacturer), REQA/WUPA/HLTA, ANTICOLLISION/SELECT (BCC), RATS, ATS (FSC, bit rates, FWT/SFGT), PPS, I/R/S blocks with the inner APDU, Type B REQB/ATQB/ATTRIB, CRC_A/CRC_B |
+| Payments messaging | ISO 8583:1987 | Primary/secondary bitmaps to the list of data elements present |
+| BER-TLV | ISO/IEC 8825-1 | Multi-byte tags, short/long/indefinite lengths, constructed tags, 00 (or FF) padding |
+
+Where a meaning is payment-scheme proprietary or edition-dependent, it is labelled RFU or proprietary instead of guessed. Treat the output as an aid, not a certified reference.
+
+## Features
+
+- **Convert**: auto-detects or lets you choose the input format and shows the same bytes as hex, Base64 (standard or URL-safe), binary, UTF-8 text and pretty-printed JSON. Large files (MBs) are shown as previews with "Show all" and full-size Copy.
+- **Hex editor**: offset, hex and ASCII columns; overwrite and insert modes, undo/redo, go-to-offset, paging for large buffers. Edits flow back to the Convert tab.
+- **APDU / Card**: the decoders above, with auto-detect (it lists the alternatives), a decoder picker, single data elements by tag, and built-in examples.
+- **TLV**: BER-TLV decoder with tag names and interpretation, and an encoder that builds TLV from a JSON structure.
+- **JSON**: format (2 spaces, 4 spaces or tab), minify and validate, with line/column errors.
+- **Download**: sends the current bytes to the server, which returns them as `application/octet-stream` with `Content-Disposition: inline` or `attachment`.
+
+## Run locally
+
+Requires Node.js 22 or later. There are no npm dependencies.
+
+```sh
+npm start            # http://localhost:8080
+PORT=3000 npm start  # different port
+npm test             # unit and API tests
+```
+
+Environment variables:
+
+| Variable         | Default    | Purpose                              |
+| ---------------- | ---------- | ------------------------------------ |
+| `PORT`           | `8080`     | Port to listen on                    |
+| `HOST`           | `0.0.0.0`  | Interface to bind                    |
+| `MAX_BODY_BYTES` | `10485760` | Largest accepted download body (10 MiB) |
+
+## Run with Docker
+
+Prebuilt images (linux/amd64 and linux/arm64) are published by GitHub Actions on every push to `main` and on version tags:
+
+```sh
+docker run --rm -p 127.0.0.1:8080:8080 ghcr.io/jaloonz/dataformatconverter:latest
+# or from Docker Hub
+docker run --rm -p 127.0.0.1:8080:8080 docker.io/<dockerhub-user>/dataformatconverter:latest
+# open http://localhost:8080
+```
+
+Binding to `127.0.0.1` keeps the app private to your machine. Leave the address out (`-p 8080:8080`) to share it on your network. The container needs no network access at all, and runs read-only:
+
+```sh
+docker run --rm -p 127.0.0.1:8080:8080 --read-only --cap-drop ALL --security-opt no-new-privileges ghcr.io/jaloonz/dataformatconverter:latest
+```
+
+Build it yourself:
+
+```sh
+docker build -t dataformatconverter .
+docker run --rm -p 127.0.0.1:8080:8080 dataformatconverter
+```
+
+The `Dockerfile` is multi-stage: the first stage runs the test suite on `node:22-alpine`, and the second copies only the app into a distroless Node.js 22 image that runs as a non-root user and has no shell or package manager. The image includes a health check on `/healthz`.
+
+Use a different port, or raise the download size limit:
+
+```sh
+docker run --rm -p 127.0.0.1:3000:3000 -e PORT=3000 -e MAX_BODY_BYTES=52428800 dataformatconverter
+```
+
+## Continuous integration
+
+`.github/workflows/docker.yml` runs the tests, then builds a multi-arch image and pushes it to:
+
+- **GitHub Container Registry**: `ghcr.io/jaloonz/dataformatconverter`. This uses the built-in `GITHUB_TOKEN`, so no setup is needed.
+- **Docker Hub**: `docker.io/<DOCKERHUB_USERNAME>/dataformatconverter`. Add the repository secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` (a Docker Hub access token) under *Settings → Secrets and variables → Actions*. Until they exist, this push is skipped and the ghcr.io push still runs.
+
+Tags: `latest` (default branch), `sha-<commit>`, and `1.2.3` / `1.2` for `v1.2.3` git tags. Pull requests build the image but don't push it.
+
+## API
+
+### `POST /api/download`
+
+Returns the supplied data as `application/octet-stream`.
+
+Parameters (query string, form field or JSON property):
+
+| Name          | Values                                   | Default      |
+| ------------- | ---------------------------------------- | ------------ |
+| `filename`    | any name; path separators are stripped   | `data.bin`   |
+| `disposition` | `attachment` or `inline`                 | `attachment` |
+| `encoding`    | `base64`, `hex`, `binary`, `text`        | `base64`     |
+| `data`        | the encoded data (form and JSON bodies)  |              |
+
+The request body can be:
+
+- `application/x-www-form-urlencoded` or `application/json` with the fields above, or
+- any other content type, in which case the raw body bytes are returned as is.
+
+Examples:
+
+```sh
+# Raw bytes in, file out
+curl -X POST "http://localhost:8080/api/download?filename=out.bin&disposition=attachment" \
+     -H "Content-Type: application/octet-stream" --data-binary @file.bin -OJ
+
+# JSON body with hex data, shown inline
+curl -X POST http://localhost:8080/api/download \
+     -H "Content-Type: application/json" \
+     -d '{"data":"48656C6C6F","encoding":"hex","filename":"hello.txt","disposition":"inline"}'
+```
+
+Errors return a JSON body such as `{"error":"Hex string has an odd number of digits"}` with status 400 (or 413 when the body is too large).
+
+### `GET /healthz`
+
+Returns `{"status":"ok"}`.
+
+## TLV encoder format
+
+The encoder takes an array of nodes. Each node has a hex `tag` and one of `value` (hex), `text` (UTF-8) or `children` (array of nodes):
+
+```json
+[
+  { "tag": "6F", "children": [
+    { "tag": "84", "text": "1PAY.SYS.DDF01" },
+    { "tag": "A5", "children": [
+      { "tag": "88", "value": "02" },
+      { "tag": "5F2D", "text": "en" }
+    ]}
+  ]}
+]
+```
+
+Lengths are encoded in definite form (short form below 128 bytes, long form above).
+
+## Project layout
+
+```
+server.js            Node HTTP server (static files, /api/download, /healthz)
+public/index.html    UI
+public/app.js        UI logic
+public/lib/codec.js  Conversion, TLV and JSON functions (shared by browser and server)
+public/lib/decode-util.js  Field model and bitmap helpers for the card decoders
+public/lib/dec-core.js     ISO 7816-3/-4 core: APDU parsing, status words, ATR, traces, module registry
+public/lib/dec-emv.js      EMV data elements, bitmaps and commands
+public/lib/dec-gp.js       GlobalPlatform commands and data objects
+public/lib/dec-14443.js    ISO 14443-3/-4 frames and CRCs
+docs/DECODER-CONTRACT.md   How decoder modules plug into the core
+public/style.css     Styles (light and dark)
+Dockerfile           Multi-stage build (test, then distroless runtime)
+.github/workflows/   CI: test, build and push images to ghcr.io and Docker Hub
+docs/screenshots/    Screenshots used in this README
+test/                node:test unit and API tests
+```
+
+## License
+
+[MIT](LICENSE)
