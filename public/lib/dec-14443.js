@@ -687,6 +687,8 @@
             apdu = U.field('APDU', inf, 'decode failed', { severity: 'error', note: String(e && e.message || e) });
           }
         }
+        // Explicit positions inside the embedded APDU are relative to the APDU: move them to the block.
+        if (apdu && typeof U.shiftPos === 'function') U.shiftPos(apdu, Math.min(pos, end));
         const infF = U.field('INF', inf, (isResp ? 'response APDU' : 'command APDU') + (p & 0x10 ? ' (partial)' : ''), { note: how });
         if (apdu) infF.children = [apdu];
         children.push(infF);

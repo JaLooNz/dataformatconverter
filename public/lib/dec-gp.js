@@ -309,7 +309,7 @@
       const t = bytes[p];
       if (t === 0xff) {
         children.push(field('Extended key information', bytes.subarray(p), null,
-          { note: 'Extended key information format (key type FF..) - not decoded in detail' }));
+          { note: 'Extended Key Information format (key type FF, GPC 2.3 11.3.3.1): key types, 2-byte key lengths and key usage / key access are not decoded here; shown raw' }));
         summary.push('extended format');
         break;
       }
@@ -1011,7 +1011,7 @@
       const kc = [];
       const kt = b[p++];
       if (kt === 0xff) {
-        ch.push(field('Key ' + n + ' (extended format)', b.subarray(start), null, { note: 'Extended key format (GPC 11.8.2.3) - not decoded in detail' }));
+        ch.push(field('Key ' + n + ' (extended format)', b.subarray(start), null, { note: 'Extended key format (key type FF, GPC 2.3 11.8.2.3): the remaining data (extended key type, key data, KCV, key usage / access) is not decoded here; shown raw' }));
         p = b.length;
         break;
       }
@@ -1257,14 +1257,14 @@
   // ---------------------------------------------------------------- R-MAC session (SCP02, GPC Appendix E)
   function decodeBeginRmac(cmd) {
     const m = splitMac(cmd);
-    const out = [securityLevelField('P1 (R-MAC security level)', cmd.p1), field('P2', [cmd.p2], null, { note: 'See GPC Appendix E (BEGIN R-MAC SESSION)' })];
+    const out = [securityLevelField('P1 (R-MAC security level)', cmd.p1), field('P2', [cmd.p2], null, { note: 'Reference control parameter; coding not decoded here (see GPC Appendix E, BEGIN R-MAC SESSION)' })];
     if (m.body.length) out.push(field('Data', m.body, null, { note: 'Data included in the R-MAC computation' }));
     return withMac(out, m.macField);
   }
   function decodeEndRmac(cmd) {
     const m = splitMac(cmd);
     const out = p1p2Raw(cmd);
-    out[1].note = 'See GPC Appendix E (END R-MAC SESSION)';
+    out[1].note = 'Reference control parameter; coding not decoded here (see GPC Appendix E, END R-MAC SESSION)';
     if (m.body.length) out.push(field('Data', m.body));
     return withMac(out, m.macField);
   }
@@ -1273,11 +1273,32 @@
     return [field('R-MAC', data, null, { note: 'R-MAC of the session' })];
   }
 
+  // ---------------------------------------------------------------- Command matching (ranked by the core)
+  // GET DATA (80 CA): applies to the GlobalPlatform data objects only; EMV objects go to the EMV
+  // module and unknown tags to the generic ISO GET DATA.
+  function matchGetData(cmd) {
+    return Object.prototype.hasOwnProperty.call(GET_DATA_OBJECTS, hb(cmd.p1) + hb(cmd.p2)) ? 3 : false;
+  }
+  // Most recent previous command of the trace, skipping GET RESPONSE.
+  function previousCommand(ctx) {
+    const h = ctx && Array.isArray(ctx.history) ? ctx.history : [];
+    for (let i = h.length - 1; i >= 0; i--) if (h[i] && h[i].ins !== 0xc0) return h[i];
+    return null;
+  }
+  // EXTERNAL AUTHENTICATE (80/84 82): strongest right after INITIALIZE UPDATE; CLA 84 with
+  // host cryptogram + C-MAC (16 bytes, SCP02 / SCP03 S8) is also typical.
+  function matchExtAuth(cmd, ctx) {
+    const prev = previousCommand(ctx);
+    if (prev && prev.ins === 0x50 && (prev.cla & 0x80)) return 5;
+    if ((cmd.cla & 0x0c) === 0x04 && cmd.data && cmd.data.length === 16) return 3;
+    return true;
+  }
+
   // ---------------------------------------------------------------- Commands
   const commands = [
     { ins: 0xe4, cla: 'proprietary', name: 'DELETE', source: 'GPC 11.2', decode: decodeDelete,
       statusWords: { '6200': 'Application has been logically deleted', '6581': 'Memory failure', '6A80': 'Incorrect values in command data', '6A82': 'Application not found', '6A88': 'Referenced data not found', '6985': 'Conditions of use not satisfied' } },
-    { ins: 0xca, cla: 'proprietary', name: 'GET DATA', source: 'GPC 11.3', decode: decodeGetData, decodeResponse: decodeGetDataResponse,
+    { ins: 0xca, cla: 'proprietary', name: 'GET DATA', source: 'GPC 11.3', match: matchGetData, decode: decodeGetData, decodeResponse: decodeGetDataResponse,
       statusWords: { '6A88': 'Referenced data not found' } },
     { ins: 0xcb, cla: 'proprietary', name: 'GET DATA', source: 'GPC 11.3', decode: decodeGetData, decodeResponse: decodeGetDataResponse,
       statusWords: { '6A88': 'Referenced data not found' } },
@@ -1295,7 +1316,7 @@
       statusWords: { '6A80': 'Incorrect values in command data', '6A84': 'Not enough memory space', '6A88': 'Referenced data not found' } },
     { ins: 0x50, cla: 'proprietary', name: 'INITIALIZE UPDATE', source: 'GPC E.5.1 / Amendment D 7.1', decode: decodeInitUpdate, decodeResponse: decodeInitUpdateResponse,
       statusWords: { '6A88': 'Referenced data not found (key set / Key Version Number not found)', '6985': 'Conditions of use not satisfied' } },
-    { ins: 0x82, cla: 'proprietary', name: 'EXTERNAL AUTHENTICATE', source: 'GPC E.5.2 / Amendment D 7.2 (SCP11 MUTUAL AUTHENTICATE: Amendment F)', decode: decodeExtAuth, decodeResponse: decodeScp11Response,
+    { ins: 0x82, cla: 'proprietary', name: 'EXTERNAL AUTHENTICATE', source: 'GPC E.5.2 / Amendment D 7.2 (SCP11 MUTUAL AUTHENTICATE: Amendment F)', match: matchExtAuth, decode: decodeExtAuth, decodeResponse: decodeScp11Response,
       statusWords: { '6300': 'Authentication of host cryptogram failed', '6982': 'Security status not satisfied' } },
     { ins: 0x88, cla: 'proprietary', name: 'INTERNAL AUTHENTICATE (SCP11)', source: 'Amendment F', decode: decodeIntAuth, decodeResponse: decodeScp11Response },
     { ins: 0x2a, cla: 'proprietary', name: 'PERFORM SECURITY OPERATION (SCP11)', source: 'Amendment F', decode: decodePso },

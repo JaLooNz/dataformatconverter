@@ -941,7 +941,7 @@
     [
       { mask: 0xC0, text: 'AC returned in second GENERATE AC', values: { 0x00: 'AAC', 0x40: 'TC', 0x80: 'Second GENERATE AC not requested', 0xC0: 'RFU' } },
       { mask: 0x30, text: 'AC returned in first GENERATE AC', values: { 0x00: 'AAC', 0x10: 'TC', 0x20: 'ARQC', 0x30: 'RFU' } },
-      { mask: 0x08, text: 'Proprietary (not decoded here)' },
+      { mask: 0x08, text: 'Date check failed' },
       { mask: 0x04, text: 'Offline PIN verification performed' },
       { mask: 0x02, text: 'Offline encrypted PIN verification performed' },
       { mask: 0x01, text: 'Offline PIN verification successful' },
@@ -951,7 +951,8 @@
       { mask: 0x40, text: 'Combined DDA/AC generation returned in first GENERATE AC' },
       { mask: 0x20, text: 'Combined DDA/AC generation returned in second GENERATE AC' },
       { mask: 0x10, text: 'Issuer authentication performed' },
-      { mask: 0x0F, text: 'Proprietary (not decoded here)' },
+      { mask: 0x08, text: 'CIAC-Default skipped on CAT3' },
+      { mask: 0x07, text: 'Proprietary / version specific (not decoded here)' },
     ],
     [
       { mask: 0x80, text: 'Lower consecutive offline limit exceeded' },
@@ -959,12 +960,74 @@
       { mask: 0x20, text: 'Lower cumulative offline limit exceeded' },
       { mask: 0x10, text: 'Upper cumulative offline limit exceeded' },
       { mask: 0x08, text: 'Go online on next transaction was set' },
-      { mask: 0x07, text: 'Proprietary (not decoded here)' },
+      { mask: 0x04, text: 'Unable to go online' },
+      { mask: 0x03, text: 'Proprietary / version specific (not decoded here)' },
     ],
-    [{ mask: 0xFF, text: 'Proprietary (not decoded here)' }],
-    [{ mask: 0xFF, text: 'Proprietary (not decoded here)' }],
-    [{ mask: 0xFF, text: 'Proprietary (not decoded here)' }],
+    [
+      { mask: 0xF0, text: 'Number of successfully processed issuer script commands containing secure messaging' },
+      { mask: 0x08, text: 'Issuer script processing failed' },
+      { mask: 0x04, text: 'Offline data authentication failed on previous transaction' },
+      { mask: 0x03, text: 'Proprietary / version specific (not decoded here)' },
+    ],
+    [
+      { mask: 0xF0, text: 'Low order nibble of PIN Try Counter' },
+      { mask: 0x08, text: 'Last online transaction not completed' },
+      { mask: 0x07, text: 'Proprietary / version specific (not decoded here)' },
+    ],
+    [
+      { mask: 0x80, text: 'Match found in additional check table' },
+      { mask: 0x40, text: 'No match found in additional check table' },
+      { mask: 0x3F, text: 'Proprietary / version specific (not decoded here)' },
+    ],
   ];
+
+  // EMV Common Core Definitions CVR (EMV Book 3 Annex C7.3), 5 bytes, IAD Format A.
+  const CCD_CVR_SPEC = [
+    [
+      { mask: 0xC0, text: 'AC returned in second GENERATE AC', values: { 0x00: 'AAC', 0x40: 'TC', 0x80: 'Second GENERATE AC not requested', 0xC0: 'RFU' } },
+      { mask: 0x30, text: 'AC returned in first GENERATE AC', values: { 0x00: 'AAC', 0x10: 'TC', 0x20: 'ARQC', 0x30: 'RFU' } },
+      { mask: 0x08, text: 'CDA performed' },
+      { mask: 0x04, text: 'Offline DDA performed' },
+      { mask: 0x02, text: 'Issuer authentication not performed' },
+      { mask: 0x01, text: 'Issuer authentication failed' },
+    ],
+    [
+      { mask: 0xF0, text: 'Low order nibble of PIN Try Counter' },
+      { mask: 0x08, text: 'Offline PIN verification performed' },
+      { mask: 0x04, text: 'Offline PIN verification performed and PIN not successfully verified' },
+      { mask: 0x02, text: 'PIN Try Limit exceeded' },
+      { mask: 0x01, text: 'Last online transaction not completed' },
+    ],
+    [
+      { mask: 0x80, text: 'Lower offline transaction count limit exceeded' },
+      { mask: 0x40, text: 'Upper offline transaction count limit exceeded' },
+      { mask: 0x20, text: 'Lower cumulative offline amount limit exceeded' },
+      { mask: 0x10, text: 'Upper cumulative offline amount limit exceeded' },
+      { mask: 0x08, text: 'Issuer-discretionary bit 1' },
+      { mask: 0x04, text: 'Issuer-discretionary bit 2' },
+      { mask: 0x02, text: 'Issuer-discretionary bit 3' },
+      { mask: 0x01, text: 'Issuer-discretionary bit 4' },
+    ],
+    [
+      { mask: 0xF0, text: 'Number of issuer script commands containing secure messaging processed' },
+      { mask: 0x08, text: 'Issuer script processing failed' },
+      { mask: 0x04, text: 'Offline data authentication failed on previous transaction' },
+      { mask: 0x02, text: 'Go online on next transaction was set' },
+      { mask: 0x01, text: 'Unable to go online' },
+    ],
+    [{ mask: 0xFF, rfu: true }],
+  ];
+
+  // Visa Cryptogram Version Numbers (byte 3 of IAD format 0/1/3, byte 2 of format 2).
+  const VISA_CVN = {
+    0x0A: 'CVN 10: VIS 1.4/1.5 cryptogram, Triple DES with the card unique key (no session key)',
+    0x0C: 'CVN 12 (Visa)',
+    0x11: 'CVN 17: qVSDC (contactless) cryptogram with reduced input data',
+    0x12: 'CVN 18: VIS 1.5 cryptogram with EMV common session key derivation',
+    0x22: "CVN '22': IAD format 2 (VIS 1.6, 32-byte IAD)",
+  };
+  function visaCvnShort(b) { return VISA_CVN[b] && b !== 0x22 ? VISA_CVN[b].split(':')[0] + " ('" + hx(b) + "')" : "CVN '" + hx(b) + "'"; }
+  function visaCvnText(b) { return VISA_CVN[b] || ("CVN '" + hx(b) + "' (" + b + ' decimal)'); }
 
   function decIad(bytes) {
     const n = bytes.length;
@@ -973,7 +1036,7 @@
       const ch = [
         U.field('Length', [bytes[0]], '6 (Visa discretionary data)'),
         U.field('Derivation Key Index', [bytes[1]], hx(bytes[1])),
-        U.field('Cryptogram Version Number', [bytes[2]], "CVN '" + hx(bytes[2]) + "' (" + bytes[2] + ' decimal)'),
+        U.field('Cryptogram Version Number', [bytes[2]], visaCvnText(bytes[2]), { note: 'Visa CVNs are usually quoted in decimal (0A = CVN 10, 11 = CVN 17, 12 = CVN 18)' }),
         U.field('CVR length', [bytes[3]], '3'),
         cvr,
       ];
@@ -981,18 +1044,37 @@
         const idd = sub(bytes, 7);
         ch.push(U.field('Issuer Discretionary Data', idd, idd.length && idd[0] + 1 === idd.length ? 'length ' + idd[0] : null));
       }
-      return { value: "Visa IAD format 0/1/3, CVN '" + hx(bytes[2]) + "'", children: ch, note: 'Layout per Visa VIS / VCPS (heuristic detection: byte 1 = 06, byte 4 = 03)' };
+      return { value: 'Visa IAD format 0/1/3, ' + visaCvnShort(bytes[2]), children: ch, note: 'Layout per Visa VIS / VCPS (heuristic detection: byte 1 = 06, byte 4 = 03)' };
+    }
+    if (n === 32 && bytes[0] === 0x0F && bytes[16] === 0x0F && (bytes[1] & 0xF0) === 0xA0) {
+      // EMV Common Core Definitions, IAD Format A (EMV Book 3 Annex C7).
+      const cv = bytes[1] & 0x0F;
+      const cvText = { 5: 'Triple DES (CCD CVN 5)', 6: 'AES (CCD CVN 6)' }[cv] || 'cryptogram version ' + cv + ' (RFU / not CCD-defined)';
+      return {
+        value: 'EMV CCD IAD Format A, ' + cvText,
+        children: [
+          U.field('Length', [bytes[0]], '15 (EMV-defined part)'),
+          U.field('Common Core Identifier', [bytes[1]], 'Format A, ' + cvText, { note: 'b8-b5 = A: IAD Format A; b4-b1: cryptogram version' }),
+          U.field('Derivation Key Index', [bytes[2]], null),
+          U.bitmapField('Card Verification Results (CVR)', sub(bytes, 3, 8), CCD_CVR_SPEC, { note: 'EMV Book 3 Annex C7.3' }),
+          U.field('Counter bytes', sub(bytes, 8, 16), null, { note: 'Issuer-defined counters' }),
+          U.field('Issuer Discretionary Data length', [bytes[16]], '15'),
+          U.field('Issuer Discretionary Data', sub(bytes, 17), null),
+        ],
+        note: 'EMV Book 3 Annex C7 (heuristic detection: 32 bytes, bytes 1 and 17 = 0F, CCI Ax).',
+      };
     }
     if (n === 32 && bytes[0] === 0x1F) {
       return {
-        value: "Visa IAD format " + (bytes[1] >> 4) + ", CVN '" + hx(bytes[1]) + "'",
+        value: 'Visa IAD format ' + (bytes[1] >> 4) + ', ' + visaCvnShort(bytes[1]),
         children: [
           U.field('Length', [bytes[0]], '31'),
-          U.field('Cryptogram Version Number', [bytes[1]], "CVN '" + hx(bytes[1]) + "'"),
+          U.field('Cryptogram Version Number', [bytes[1]], visaCvnText(bytes[1]), { note: 'High nibble = IAD format (2 or 4)' }),
           U.field('Derivation Key Index', [bytes[2]]),
-          U.field('Card Verification Results / issuer data', sub(bytes, 3), null, { note: 'Visa format 2/4 layout (CVR 5 bytes + counters + issuer discretionary data); not decoded bit by bit' }),
+          U.field('Card Verification Results (CVR)', sub(bytes, 3, 8), null, { note: 'Visa format 2/4 CVR (5 bytes); bit layout is Visa specific and not decoded here' }),
+          U.field('Issuer data', sub(bytes, 8), null, { note: 'Counters / issuer discretionary data (Visa format 2/4); not decoded' }),
         ],
-        note: 'Visa 32-byte IAD (heuristic detection)',
+        note: 'Visa 32-byte IAD (heuristic detection: 32 bytes, byte 1 = 1F)',
       };
     }
     if ((n === 18 || n === 26 || n === 34) && (bytes[1] & 0xF0) === 0x10) {
@@ -1469,12 +1551,36 @@
     return null;
   }
 
+  // ---------------------------------------------------------------- command matching (core ranks by match())
+
+  // Data objects retrieved with EMV GET DATA (EMV Book 3 6.5.7 and payment system specifications).
+  const GET_DATA_EMV = {
+    '9F36': 1, '9F13': 1, '9F17': 1, '9F4F': 1, '9F50': 1, '9F51': 1, '9F52': 1, '9F53': 1, '9F54': 1,
+    '9F58': 1, '9F59': 1, '9F5C': 1, '9F5D': 1, '9F6D': 1, '9F77': 1, '9F78': 1, '9F79': 1, 'BF0C': 1,
+  };
+  function matchGetData(cmd) {
+    if (!cmd.p1) return false; // one-byte tags in P2 (00XX) are interindustry / GlobalPlatform objects
+    const tag = hx(cmd.p1) + hx(cmd.p2);
+    if (has(GET_DATA_EMV, tag)) return 3;
+    if (cmd.p1 === 0xDF) return 1; // payment-system proprietary DFxx objects (e.g. M/Chip, kernel data)
+    if ((cmd.p1 === 0x9F || cmd.p1 === 0xBF) && has(TAGS, tag)) return 1;
+    return false;
+  }
+  // EMV EXTERNAL AUTHENTICATE: CLA 00, P1 = P2 = 00, Issuer Authentication Data (8-16 bytes).
+  function matchExtAuth(cmd) {
+    if (cmd.cla & 0x80) return false;
+    const n = cmd.data ? cmd.data.length : 0;
+    return cmd.p1 === 0 && cmd.p2 === 0 && n >= 8 && n <= 16 ? 2 : 0;
+  }
+  // COMPUTE CRYPTOGRAPHIC CHECKSUM is always 80 2A 8E 80; other 80 2A are e.g. GP SCP11 PSO.
+  function matchCcc(cmd) { return cmd.p1 === 0x8E && cmd.p2 === 0x80 ? 3 : false; }
+
   const COMMANDS = [
     scriptCmd(0x1E, 'APPLICATION BLOCK', '6.5.1'),
     scriptCmd(0x18, 'APPLICATION UNBLOCK', '6.5.2'),
     scriptCmd(0x16, 'CARD BLOCK', '6.5.3'),
     {
-      ins: 0x82, cla: 'any', name: 'EXTERNAL AUTHENTICATE', source: 'EMV Book 3 6.5.4',
+      ins: 0x82, cla: 'any', name: 'EXTERNAL AUTHENTICATE', source: 'EMV Book 3 6.5.4', match: matchExtAuth,
       decode: function (cmd) {
         const f = [U.field('P1', [cmd.p1], cmd.p1 === 0 ? '00 (EMV)' : null), U.field('P2', [cmd.p2], cmd.p2 === 0 ? '00 (EMV)' : null)];
         if (cmd.data && cmd.data.length) f.push(Object.assign(U.field('Issuer Authentication Data', cmd.data, null, { tag: '91' }), decIssuerAuthData(cmd.data)));
@@ -1511,7 +1617,7 @@
       },
     },
     {
-      ins: 0xCA, cla: 'proprietary', name: 'GET DATA', source: 'EMV Book 3 6.5.7',
+      ins: 0xCA, cla: 'proprietary', name: 'GET DATA', source: 'EMV Book 3 6.5.7', match: matchGetData,
       decode: function (cmd, ctx) {
         const tag = (cmd.p1 ? hx(cmd.p1) : '') + hx(cmd.p2);
         const def = lookup(ctx, tag);
@@ -1603,7 +1709,7 @@
       },
     },
     {
-      ins: 0x2A, cla: 'proprietary', name: 'COMPUTE CRYPTOGRAPHIC CHECKSUM', source: 'EMV Contactless Book C-2',
+      ins: 0x2A, cla: 'proprietary', name: 'COMPUTE CRYPTOGRAPHIC CHECKSUM', source: 'EMV Contactless Book C-2', match: matchCcc,
       decode: function (cmd) {
         const ok = cmd.p1 === 0x8E && cmd.p2 === 0x80;
         const f = [U.field('P1-P2', hx(cmd.p1) + hx(cmd.p2), ok ? '8E80' : null, ok ? undefined : { severity: 'warn', note: 'Expected P1P2 = 8E80' })];

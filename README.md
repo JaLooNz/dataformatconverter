@@ -35,7 +35,7 @@ Rows are the input format, columns the output. ⇄ means both directions (conver
 ¹ Only when the bytes are valid UTF-8 JSON. JSON is reformatted from its tokens, so big numbers (`12345678901234567890`), `1.0`, escapes and duplicate keys are kept exactly. Duplicate keys and numbers JavaScript would round are reported.
 ² `[{"tag":"6F","children":[{"tag":"84","value":"A0000000031010"},{"tag":"50","text":"VISA"}]}]`; see [TLV encoder format](#tlv-encoder-format).
 
-Input formats are detected automatically (JSON, binary, hex, Base64, then text) or can be chosen by hand. Hex input may contain spaces, `:`, `,`, `-`, newlines and `0x` prefixes.
+Input formats are detected automatically, or you can choose one by hand. When short input is ambiguous (for example `cafe` could be hex or text), the candidates are shown as buttons with confidences so you can pick one. Hex input may contain spaces, `:`, `,`, `-`, newlines and `0x` prefixes.
 
 ### Card and protocol decoders (decode only →)
 
@@ -65,7 +65,9 @@ Where a meaning is payment-scheme proprietary or edition-dependent, it is labell
 - **Byte highlighting**: in the APDU / Card, TLV and Structure tabs, clicking a decoded field highlights its bytes in a hex pane, and hovering a byte shows the field it belongs to.
 - **TLV**: BER-TLV decoder with tag names and interpretation, and an encoder that builds TLV from a JSON structure.
 - **JSON**: format (2 spaces, 4 spaces or tab), minify and validate, with line/column errors.
-- **Download**: sends the current bytes to the server, which returns them as `application/octet-stream` with `Content-Disposition: inline` or `attachment`.
+- **Download**: by default the file is built in the browser (Blob), so there's no size limit and nothing is uploaded. Use attachment to save it, or inline to open it in a new tab as a safe type (text, JSON, PDF, images, audio, video). Alternatively, the server mode posts the bytes to `/api/download`, which returns `application/octet-stream` with `Content-Disposition: inline` or `attachment`. That endpoint is also what curl and scripts use.
+- **Hex editor tools**: select a byte range (Shift+click, drag, Shift+arrows), copy it as hex, a C/Java/Python array, Base64 or a hexdump, and paste hex. It also computes checksums and hashes (XOR/LRC, CRC-8/16/32/32C, CRC_A/CRC_B, Adler-32, MD5, SHA-1/256/384/512) and shows a data inspector (signed/unsigned integers and floats in little or big endian, BCD, dates, GUID).
+- **Accessibility**: keyboard-operable tabs (arrow keys, linkable `#tab` URLs), labelled controls, visible focus, WCAG AA contrast in light and dark mode.
 
 ## Run locally
 

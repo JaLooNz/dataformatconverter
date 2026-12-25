@@ -186,7 +186,7 @@ test('AIDs', () => {
 
 test('Issuer Application Data', () => {
   const v = emv.tags['9F10'].decode(H('06011203A0B800'));
-  assert.strictEqual(v.value, "Visa IAD format 0/1/3, CVN '12'");
+  assert.strictEqual(v.value, "Visa IAD format 0/1/3, CVN 18 ('12')");
   const cvr = find(v.children, 'Card Verification Results (CVR)');
   assert.ok(cvr.bits.some((r) => r.text === 'AC returned in first GENERATE AC: ARQC'));
   assert.ok(cvr.bits.some((r) => r.text === 'AC returned in second GENERATE AC: Second GENERATE AC not requested'));
@@ -225,7 +225,7 @@ test('GENERATE AC', () => {
   assert.strictEqual(find(r, 'Cryptogram Information Data').value, 'ARQC');
   assert.strictEqual(find(r, 'Application Transaction Counter').value, '18');
   assert.strictEqual(find(r, 'Application Cryptogram').hex, '3456789ABCDEF012');
-  assert.strictEqual(find(r, 'Issuer Application Data').value, "Visa IAD format 0/1/3, CVN '0A'");
+  assert.strictEqual(find(r, 'Issuer Application Data').value, "Visa IAD format 0/1/3, CVN 10 ('0A')");
   assert.strictEqual(c.decodeResponse(H('80028000'), 0x9000, cmd, makeCtx(cmd))[0].children[0].severity, 'error');
 });
 

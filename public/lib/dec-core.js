@@ -714,14 +714,58 @@
   function decEraseRecord(cmd) {
     return recordP1P2(cmd, { 4: 'Erase record P1', 5: 'Erase all records from P1 up to the last' });
   }
-  function decSearchRecord(cmd, ctx) {
+  // Absolute offset of the command data field within the command APDU (5 short, 7 extended).
+  function dataOffset(cmd) {
+    if (cmd && cmd.data && cmd.bytes && cmd.data.buffer === cmd.bytes.buffer) return cmd.data.byteOffset - cmd.bytes.byteOffset;
+    return cmd && cmd.lcHex && cmd.lcHex.length > 2 ? 7 : 5;
+  }
+
+  const SEARCH_MODES = {
+    4: 'Simple search: data field is the search string',
+    6: 'Enhanced search: data field is search indication, search configuration and search string',
+    7: 'Proprietary search: data field is proprietary',
+  };
+
+  // SEARCH RECORD (ISO/IEC 7816-4 11.4.7; 7.3.7 in the 2005 edition).
+  function decSearchRecord(cmd) {
     const sfi = cmd.p2 >> 3;
-    return [
-      U.field('P1', [cmd.p1], cmd.p1 === 0 ? 'Current record' : 'Record number ' + cmd.p1),
-      U.field('P2', [cmd.p2], (sfi === 0 ? 'Currently selected EF' : 'SFI ' + sfi) + '; b3-b1 = ' + bin8(cmd.p2).slice(5),
-        { note: 'Search mode in b3-b1, see ISO/IEC 7816-4 11.4.7' }),
-      U.field('Data', cmd.data, asciiIfPrintable(cmd.data), { note: 'Search string / search configuration' }),
+    const mode = cmd.p2 & 0x07;
+    const sfiText = sfi === 0 ? 'Currently selected EF' : sfi === 31 ? 'RFU (11111)' : 'SFI ' + sfi;
+    const mvals = {};
+    for (let i = 0; i < 8; i++) mvals[i] = SEARCH_MODES[i] || 'RFU';
+    const p2 = bitsField('P2', cmd.p2, [
+      { mask: 0xf8, text: 'Short EF identifier (00000 = current EF)', values: numValues(0xf8) },
+      { mask: 0x07, text: 'Search type', values: mvals },
+    ], sfiText + '; ' + (SEARCH_MODES[mode] ? SEARCH_MODES[mode].split(':')[0] : 'RFU search type ' + bin8(cmd.p2).slice(5)),
+    { note: ISO4 + ' 11.4.7 (b3-b1: 100 simple, 110 enhanced, 111 proprietary search)' });
+    if (sfi === 31 || !SEARCH_MODES[mode]) p2.severity = 'warn';
+    const out = [
+      U.field('P1', [cmd.p1], cmd.p1 === 0 ? 'Current record' : 'Record number ' + cmd.p1, { note: 'Record where the search starts' }),
+      p2,
     ];
+    const d = cmd.data;
+    const base = dataOffset(cmd);
+    if (!d.length) {
+      out.push(errField('Data', 'SEARCH RECORD requires a data field'));
+    } else if (mode === 6 && d.length >= 2) {
+      out.push(atPos(U.field('Data', d, null, { children: [
+        atPos(U.field('Search indication', [d[0]], 'b' + bin8(d[0]), { note: 'First data byte of an enhanced search (' + ISO4 + ' 11.4.7); not decoded further' }), base, 1),
+        atPos(U.field('Search configuration', [d[1]], 'b' + bin8(d[1]), { note: 'Second data byte of an enhanced search; not decoded further' }), base + 1, 1),
+        atPos(U.field('Search string', d.subarray(2), asciiIfPrintable(d.subarray(2)), { note: (d.length - 2) + ' bytes' }), base + 2, d.length - 2),
+      ] }), base, d.length));
+    } else if (mode === 7) {
+      out.push(atPos(U.field('Data', d, null, { note: 'Proprietary search data, ' + d.length + ' bytes' }), base, d.length));
+    } else {
+      out.push(atPos(U.field('Data', d, asciiIfPrintable(d), { note: 'Search string, ' + d.length + ' bytes' }), base, d.length));
+    }
+    return out;
+  }
+
+  function respSearchRecord(data) {
+    if (!data || !data.length) return null;
+    const nums = Array.prototype.map.call(data, function (b) { return b; });
+    return [U.field('Matching records', data, 'Record number' + (nums.length > 1 ? 's ' : ' ') + nums.join(', '),
+      { note: 'One byte per record in which the search string was found (' + ISO4 + ' 11.4.7)' })];
   }
 
   function dataObjectTag(p1, p2) {
@@ -1035,7 +1079,7 @@
     { ins: 0xdd, cla: 'iso', name: 'UPDATE RECORD (odd INS)', source: ISO4 + ' 11.4.5', decode: decWriteRecord },
     { ins: 0xe2, cla: 'iso', name: 'APPEND RECORD', source: ISO4 + ' 11.4.6', decode: decAppendRecord },
     { ins: 0x0c, cla: 'iso', name: 'ERASE RECORD(S)', source: ISO4 + ' 11.4.8', decode: decEraseRecord },
-    { ins: 0xa2, cla: 'iso', name: 'SEARCH RECORD', source: ISO4 + ' 11.4.7', decode: decSearchRecord },
+    { ins: 0xa2, cla: 'iso', name: 'SEARCH RECORD', source: ISO4 + ' 11.4.7', decode: decSearchRecord, decodeResponse: respSearchRecord },
     { ins: 0xca, cla: 'any', name: 'GET DATA', source: ISO4 + ' 11.5.3', decode: decGetData, decodeResponse: respGetData },
     { ins: 0xcb, cla: 'any', name: 'GET DATA (odd INS)', source: ISO4 + ' 11.5.3', decode: decGetDataOdd },
     { ins: 0xda, cla: 'any', name: 'PUT DATA', source: ISO4 + ' 11.5.4', decode: decPutData },
@@ -1167,7 +1211,7 @@
     '4F': T('Application identifier (AID)', 'b', aidInfo),
     '50': T('Application label', 'ans'),
     '51': T('Path', 'b', decPath),
-    '52': T('Command to perform', 'b', function (v, ctx) { const f = ctx.decodeCommand(v); return { value: f.value, children: f.children }; }),
+    '52': T('Command to perform', 'b', function (v, ctx) { const f = ctx.decodeCommand(v); return { value: f.value, children: stripPositions(f.children) }; }),
     '53': T('Discretionary data'),
     '54': T('Offset data object', 'b', function (v) { return { value: 'Offset ' + U.uint(v) }; }),
     '5C': T('Tag list', 'b', decTagList),
@@ -1406,20 +1450,55 @@
     return U.field(name, [b], 'Specific to T=' + prevT);
   }
 
+  // Explicit byte position (absolute within the ATR) so the UI does not have to search for repeated bytes.
+  // Embedded decodes: explicit positions are relative to their own root, so drop them (the UI then searches by hex).
+  function stripPositions(fields) {
+    if (typeof U.stripPos === 'function') return U.stripPos(fields);
+    (function walk(f) {
+      if (Array.isArray(f)) { f.forEach(walk); return; }
+      if (!f || typeof f !== 'object') return;
+      delete f.offset; delete f.length; delete f.valueOffset; delete f.valueLength;
+      if (f.children) walk(f.children);
+    })(fields);
+    return fields;
+  }
+
+  function atPos(f, offset, length) {
+    if (f && typeof f === 'object' && length > 0) { f.offset = offset; f.length = length; }
+    return f;
+  }
+
+  // Inverse convention (ISO/IEC 7816-3 8.1): bits are sent most significant first and logic 1 is state L.
+  // Converting a byte read with the direct convention = reverse the bit order and complement.
+  function inverseByte(b) {
+    let r = 0;
+    for (let i = 0; i < 8; i++) if (b & (1 << i)) r |= 0x80 >> i;
+    return (~r) & 0xff;
+  }
+  function inverseBytes(bytes) {
+    const out = new Uint8Array(bytes.length);
+    for (let i = 0; i < bytes.length; i++) out[i] = inverseByte(bytes[i]);
+    return out;
+  }
+
   function parseAtr(bytes) {
     const res = { children: [], consistent: true, protocols: [], tckOk: null, severity: undefined, historical: null };
     const fail = function (f) { res.children.push(f); res.consistent = false; res.severity = 'error'; return res; };
     if (bytes.length < 2) return fail(errField('ATR', 'ATR needs at least TS and T0'));
     const ts = bytes[0];
-    if (ts === 0x3b) res.children.push(U.field('TS', [ts], 'Direct convention'));
-    else if (ts === 0x3f) res.children.push(U.field('TS', [ts], 'Inverse convention'));
-    else { res.children.push(U.field('TS', [ts], 'Invalid initial character', { severity: 'error', note: 'TS must be 3B (direct) or 3F (inverse)' })); res.consistent = false; res.severity = 'error'; }
+    if (ts === 0x3b) res.children.push(atPos(U.field('TS', [ts], 'Direct convention'), 0, 1));
+    else if (ts === 0x3f) {
+      res.children.push(atPos(U.field('TS', [ts], 'Inverse convention', {
+        note: 'Inverse convention (' + ISO3 + ' 8.1): logic 1 is state L and bit b8 is transmitted first. ' +
+          'Each byte of the card is the bit-reversed complement of what a direct-convention receiver reads (TS 3F is seen as 03 on the line).',
+      }), 0, 1));
+    } else { res.children.push(atPos(U.field('TS', [ts], 'Invalid initial character', { severity: 'error', note: 'TS must be 3B (direct) or 3F (inverse)' }), 0, 1)); res.consistent = false; res.severity = 'error'; }
     res.convention = ts === 0x3f ? 'inverse' : 'direct';
     const t0 = bytes[1];
     let y = t0 >> 4;
     const k = t0 & 0x0f;
     const pres = function (yy) { return ['TA', 'TB', 'TC', 'TD'].filter(function (x, j) { return yy & (1 << j); }); };
-    res.children.push(U.field('T0', [t0], 'Y1: ' + (pres(y).map(function (x) { return x + '1'; }).join(' ') || 'none') + '; K = ' + k + ' historical bytes'));
+    res.children.push(atPos(U.field('T0', [t0], 'Y1: ' + (pres(y).map(function (x) { return x + '1'; }).join(' ') || 'none') + '; K = ' + k + ' historical bytes'), 1, 1));
     let pos = 2;
     let i = 1;
     let prevT = null;
@@ -1429,7 +1508,8 @@
       for (let j = 0; j < 3; j++) {
         if (!(y & (1 << j))) continue;
         if (pos >= bytes.length) return fail(errField(letters[j] + i, 'ATR truncated: ' + letters[j] + i + ' missing'));
-        res.children.push(ifaceField(letters[j], i, bytes[pos++], prevT));
+        res.children.push(atPos(ifaceField(letters[j], i, bytes[pos], prevT), pos, 1));
+        pos++;
       }
       if (!(y & 0x08)) break;
       if (pos >= bytes.length) return fail(errField('TD' + i, 'ATR truncated: TD' + i + ' missing'));
@@ -1437,45 +1517,80 @@
       const t = td & 0x0f;
       if (t !== 0) tckRequired = true;
       if (t !== 15 && res.protocols.indexOf(t) === -1) res.protocols.push(t);
-      res.children.push(U.field('TD' + i, [td], (t === 15 ? 'T=15 (global interface bytes follow)' : 'Protocol T=' + t + (t > 1 && t < 15 ? ' (RFU)' : '')) +
-        '; Y' + (i + 1) + ': ' + (pres(td >> 4).map(function (x) { return x + (i + 1); }).join(' ') || 'none')));
+      res.children.push(atPos(U.field('TD' + i, [td], (t === 15 ? 'T=15 (global interface bytes follow)' : 'Protocol T=' + t + (t > 1 && t < 15 ? ' (RFU)' : '')) +
+        '; Y' + (i + 1) + ': ' + (pres(td >> 4).map(function (x) { return x + (i + 1); }).join(' ') || 'none')), pos - 1, 1));
       y = td >> 4;
       prevT = t;
       i++;
     }
     if (!res.protocols.length) res.protocols.push(0);
     if (pos + k > bytes.length) {
-      res.children.push(errField('Historical bytes', 'ATR truncated: ' + k + ' historical bytes announced, ' + (bytes.length - pos) + ' present', bytes.subarray(pos)));
+      res.children.push(atPos(errField('Historical bytes', 'ATR truncated: ' + k + ' historical bytes announced, ' + (bytes.length - pos) + ' present', bytes.subarray(pos)), pos, bytes.length - pos));
       res.consistent = false;
       res.severity = 'error';
       return res;
     }
     const hist = bytes.subarray(pos, pos + k);
     res.historical = hist;
-    if (k) res.children.push(decodeHistorical(hist));
+    if (k) res.children.push(atPos(decodeHistorical(hist), pos, k));
     pos += k;
     if (tckRequired) {
       if (pos >= bytes.length) return fail(errField('TCK', 'TCK missing (required because a protocol other than T=0 is indicated)'));
       let x = 0;
       for (let j = 1; j <= pos; j++) x ^= bytes[j];
       res.tckOk = x === 0;
-      res.children.push(U.field('TCK', [bytes[pos]], res.tckOk ? 'Check byte correct' : 'Check byte wrong (expected ' + H(x ^ bytes[pos]) + ')',
-        res.tckOk ? { note: 'XOR of T0..TCK = 00' } : { severity: 'error' }));
+      res.children.push(atPos(U.field('TCK', [bytes[pos]], res.tckOk ? 'Check byte correct' : 'Check byte wrong (expected ' + H(x ^ bytes[pos]) + ')',
+        res.tckOk ? { note: 'XOR of T0..TCK = 00' } : { severity: 'error' }), pos, 1));
       if (!res.tckOk) res.severity = 'error';
       pos++;
     }
     if (pos < bytes.length) {
-      res.children.push(U.field('Extra bytes', bytes.subarray(pos), null, { severity: 'warn', note: 'Bytes after the end of the ATR' + (!tckRequired && bytes.length - pos === 1 ? ' (TCK is not expected when only T=0 is indicated)' : '') }));
+      res.children.push(atPos(U.field('Extra bytes', bytes.subarray(pos), null, { severity: 'warn', note: 'Bytes after the end of the ATR' + (!tckRequired && bytes.length - pos === 1 ? ' (TCK is not expected when only T=0 is indicated)' : '') }), pos, bytes.length - pos));
       res.consistent = false;
       res.severity = worse(res.severity, 'warn');
     }
     return res;
   }
 
-  function decodeAtr(bytes) {
+  // Pick the reading of an ATR: as given, or after inverse-convention conversion.
+  //   TS = 03: raw line bytes of an inverse-convention card read with the direct convention -> convert every byte.
+  //   TS = 3F: normally already converted (what readers report); if that reading is inconsistent but converting
+  //            the bytes after TS gives a consistent ATR, the input mixed a converted TS with raw bytes.
+  function readAtr(bytes) {
+    if (bytes.length >= 2 && bytes[0] === 0x03) {
+      const conv = inverseBytes(bytes);
+      const r = parseAtr(conv);
+      if (r.consistent || !parseAtr(bytes).consistent) {
+        return { r: r, conv: conv, note: 'TS = 03: raw inverse-convention bytes (read with the direct convention). Each byte was converted (bit order reversed and complemented) before decoding; TS becomes 3F.' };
+      }
+    }
     const r = parseAtr(bytes);
+    if (bytes[0] === 0x3f && bytes.length >= 2) {
+      if (r.consistent && r.tckOk !== false) return { r: r, note: 'Inverse convention: the bytes look already converted (as reported by most readers) and were decoded as given.' };
+      const conv = new Uint8Array(bytes.length);
+      conv[0] = 0x3f;
+      conv.set(inverseBytes(bytes.subarray(1)), 1);
+      const rc = parseAtr(conv);
+      if (rc.consistent && rc.tckOk !== false) {
+        return { r: rc, conv: conv, note: 'Inverse convention: decoding the bytes as given is inconsistent, but after converting each byte after TS (bit order reversed and complemented) the ATR is consistent; decoded the converted bytes.' };
+      }
+      return { r: r, note: 'Inverse convention: decoded as given (assumed already converted); converting the bytes did not give a consistent ATR either.' };
+    }
+    return { r: r };
+  }
+
+  function decodeAtr(bytes) {
+    const rd = readAtr(bytes);
+    const r = rd.r;
     const f = U.field('ATR', bytes, (r.convention ? r.convention + ' convention; ' : '') + 'protocols ' + r.protocols.map(function (t) { return 'T=' + t; }).join(', ') +
       (r.historical ? '; ' + r.historical.length + ' historical bytes' : ''), { note: ISO3 + ' 8.2', children: r.children });
+    if (rd.note) appendNote(f, '— ' + rd.note);
+    if (rd.conv) {
+      f.converted = hex(rd.conv);
+      f.children.unshift(U.field('Converted ATR (inverse convention)', null, hex(rd.conv), {
+        note: 'Byte values after inverse-convention conversion; the fields below show converted values at the positions of the input bytes',
+      }));
+    }
     if (r.severity) f.severity = r.severity;
     return f;
   }
@@ -1627,10 +1742,14 @@
       return null;
     }
 
-    function findCommands(cla, ins) {
+    // Candidate command definitions for CLA/INS, best first. When `cmd` is given, a definition's
+    // optional match(cmd, ctx) can exclude it (false) or rank it (true = 1, number = specificity;
+    // anything else = 0). Ranking: match score, then CLA class specificity, then module order.
+    function findCommands(cla, ins, cmd) {
       const cls = (cla & 0x80) ? 'proprietary' : 'iso';
       const order = cls === 'iso' ? [ISO_MODULE].concat(domain) : domain.concat([ISO_MODULE]);
       const matches = [];
+      let mctx = null;
       order.forEach(function (m, mi) {
         (m.commands || []).forEach(function (c) {
           if (c.ins !== ins) return;
@@ -1639,19 +1758,38 @@
           if (cc === cls) spec = 2;
           else if (cc === 'any') spec = (m === ISO_MODULE && cls === 'iso') ? 2 : 1;
           else return;
-          matches.push({ def: c, module: m, spec: spec, order: mi });
+          let score = 0;
+          if (typeof c.match === 'function' && cmd && cmd.bytes && cmd.bytes.length >= 4) {
+            if (!mctx) mctx = ctxFor(cmd);
+            let r;
+            try { r = c.match(cmd, mctx); } catch (e) { r = 0; }
+            if (r === false) return;
+            score = r === true ? 1 : (typeof r === 'number' && isFinite(r)) ? r : 0;
+          }
+          matches.push({ def: c, module: m, spec: spec, order: mi, score: score });
         });
       });
-      matches.sort(function (a, b) { return b.spec - a.spec || a.order - b.order; });
+      matches.sort(function (a, b) { return b.score - a.score || b.spec - a.spec || a.order - b.order; });
       return matches;
+    }
+
+    const HISTORY_MAX = 64;
+    function normHistory(h) {
+      if (!Array.isArray(h)) return [];
+      return h.slice(-HISTORY_MAX).map(function (c) {
+        if (c && typeof c === 'object' && !(c instanceof Uint8Array) && !Array.isArray(c)) return c;
+        try { return parseCommand(c); } catch (e) { return null; }
+      }).filter(Boolean);
     }
 
     // ---- command parsing
 
-    function parseCommand(input) {
+    function parseCommand(input, opts) {
       const bytes = toBytes(input);
       const cmd = { bytes: bytes, cla: bytes[0], ins: bytes[1], p1: bytes[2], p2: bytes[3], lc: 0, data: new Uint8Array(0), le: null,
         case: '1', insName: null, moduleId: null, secureMessaging: false, logicalChannel: 0 };
+      // Trace context (previous commands, most recent last); non-enumerable so it is not serialised.
+      Object.defineProperty(cmd, 'history', { value: normHistory(opts && opts.history), enumerable: false, writable: true, configurable: true });
       if (bytes.length < 4) {
         cmd.error = 'Command APDU too short (' + bytes.length + ' bytes, at least 4 required)';
         cmd.case = null;
@@ -1702,7 +1840,7 @@
       cmd.secureMessaging = ci.secureMessaging;
       cmd.logicalChannel = ci.logicalChannel;
       cmd.chaining = ci.chaining;
-      const m = findCommands(cmd.cla, cmd.ins);
+      const m = findCommands(cmd.cla, cmd.ins, cmd);
       if (m.length) {
         cmd.insName = m[0].def.name;
         cmd.moduleId = m[0].module.id;
@@ -1717,7 +1855,7 @@
     }
 
     function ctxFor(cmd) {
-      return cmd ? Object.assign({}, baseCtx, { command: cmd }) : baseCtx;
+      return cmd ? Object.assign({}, baseCtx, { command: cmd, history: Array.isArray(cmd.history) ? cmd.history : [] }) : baseCtx;
     }
 
     function insField(cmd, matches) {
@@ -1727,7 +1865,7 @@
         const m = matches[0];
         f.note = (m.def.source || m.module.name || m.module.id) + (m.module.id !== 'iso' ? ' [' + m.module.id + ']' : '');
         if (m.def.note) appendNote(f, m.def.note + '.');
-        const others = matches.slice(1).filter(function (x) { return x.def.name !== m.def.name; });
+        const others = matches.slice(1).filter(function (x) { return x.def.name !== m.def.name || x.module.id !== m.module.id; });
         if (others.length) appendNote(f, 'Also: ' + others.map(function (x) { return x.def.name + ' [' + x.module.id + ']'; }).join(', ') + '.');
       } else if (cmd.cla & 0x80) {
         f.note = 'Proprietary class: INS meaning defined by the application';
@@ -1755,10 +1893,10 @@
       return U.field('Data', d, asciiIfPrintable(d), { note: d.length + ' bytes' });
     }
 
-    function decodeCommand(input) {
+    function decodeCommand(input, opts) {
       let bytes;
       try { bytes = toBytes(input); } catch (e) { return errField('Command APDU', e.message); }
-      const cmd = parseCommand(bytes);
+      const cmd = parseCommand(bytes, opts);
       const root = U.field('Command APDU', bytes, cmd.insName || 'Unknown instruction', { children: [] });
       if (bytes.length < 4) {
         root.severity = 'error';
@@ -1767,7 +1905,7 @@
         if (bytes.length > 1) root.children.push(insField(cmd, findCommands(bytes[0], bytes[1])));
         return root;
       }
-      const matches = findCommands(cmd.cla, cmd.ins);
+      const matches = findCommands(cmd.cla, cmd.ins, cmd);
       const slots = {
         cla: claField(cmd.cla),
         ins: insField(cmd, matches),
@@ -1830,7 +1968,7 @@
         meanings.push({ text: t, source: source });
       };
       if (cmd) {
-        findCommands(cmd.cla, cmd.ins).forEach(function (m) { add(m.def.statusWords, m.module.id + ' ' + m.def.name); });
+        findCommands(cmd.cla, cmd.ins, cmd).forEach(function (m) { add(m.def.statusWords, m.module.id + ' ' + m.def.name); });
       }
       domain.forEach(function (m) { add(m.statusWords, m.id); });
       add(ISO_SW, 'iso');
@@ -1898,7 +2036,7 @@
         let fields = null;
         let df = null;
         if (cmd) {
-          const ms = findCommands(cmd.cla, cmd.ins).filter(function (x) { return typeof x.def.decodeResponse === 'function'; });
+          const ms = findCommands(cmd.cla, cmd.ins, cmd).filter(function (x) { return typeof x.def.decodeResponse === 'function'; });
           for (const m of ms) {
             try { fields = m.def.decodeResponse(data, H(s1) + H(s2), cmd, ctxFor(cmd)); } catch (e) {
               df = U.field('Response data', data, null, { children: [errField('Decoder error', m.module.id + ' response decoder for ' + m.def.name + ' failed: ' + e.message)] });
@@ -2071,9 +2209,12 @@
       if (!bytes.length) return errField('Input', 'No data');
       const cands = [];
       // ATR
-      if (bytes[0] === 0x3b || bytes[0] === 0x3f) {
-        const r = parseAtr(bytes);
-        if (r.consistent) cands.push({ id: 'atr', label: 'ATR', score: r.tckOk === false ? 0.55 : 0.92 });
+      if (bytes[0] === 0x3b || bytes[0] === 0x3f || bytes[0] === 0x03) {
+        const r = readAtr(bytes).r;
+        if (bytes[0] === 0x03) {
+          // Raw inverse-convention ATR; CLA 03 commands also start with 03, so require a verified TCK for a high score.
+          if (r.consistent) cands.push({ id: 'atr', label: 'ATR (raw inverse convention)', score: r.tckOk === true ? 0.8 : 0.45 });
+        } else if (r.consistent) cands.push({ id: 'atr', label: 'ATR', score: r.tckOk === false ? 0.55 : 0.92 });
         else if (bytes.length > 2) cands.push({ id: 'atr', label: 'ATR', score: 0.15 });
       }
       // module decoders
@@ -2177,6 +2318,7 @@
       let n = 0;
       let pending = null;
       let chainOrig = null; // command whose response continued with 61XX
+      const history = []; // parsed commands so far (ctx.history for match / decode)
       for (const line of lines) {
         let e;
         try { e = parseTraceLine(line); } catch (err) { e = { error: err.message, text: line.trim() }; }
@@ -2186,8 +2328,10 @@
         if (e.error) { out.push(errField(e.dir === 'C' ? 'Command' : 'Response', e.error + ': ' + e.text)); continue; }
         if (e.dir === 'C') {
           n++;
-          const f = decodeCommand(e.bytes);
-          const cmd = parseCommand(e.bytes);
+          const opts = { history: history.slice(-HISTORY_MAX) };
+          const cmd = parseCommand(e.bytes, opts);
+          const f = decodeCommand(e.bytes, opts);
+          history.push(cmd);
           f.name = 'Command ' + n + ': ' + (cmd.insName || 'Unknown INS ' + H(cmd.ins == null ? 0 : cmd.ins));
           out.push(f);
           let ctxCmd = cmd;
@@ -2229,7 +2373,7 @@
 
     return {
       modules: tagOrder.slice(),
-      parseCommand: parseCommand,
+      parseCommand: function (b, opts) { return parseCommand(b, opts); },
       decodeCommand: safe(decodeCommand, 'Command APDU'),
       decodeResponse: safe(decodeResponse, 'Response APDU'),
       decodeTrace: function (t) { try { return decodeTrace(t); } catch (e) { return [errField('Trace', 'Internal decoder error: ' + e.message)]; } },
@@ -2245,7 +2389,17 @@
         delete f.known;
         return f;
       },
-      findCommands: function (cla, ins) { return findCommands(cla, ins).map(function (m) { return { moduleId: m.module.id, name: m.def.name, cla: m.def.cla || 'any' }; }); },
+      // findCommands(cla, ins) or findCommands(cmdBytesOrParsedCmd, opts?) to apply match() ranking.
+      findCommands: function (a, b) {
+        let cmd = null;
+        let cla = a;
+        let ins = b;
+        if (typeof a !== 'number') {
+          cmd = (a && typeof a === 'object' && !(a instanceof Uint8Array) && !Array.isArray(a)) ? a : parseCommand(a, b);
+          cla = cmd.cla; ins = cmd.ins;
+        }
+        return findCommands(cla, ins, cmd).map(function (m) { return { moduleId: m.module.id, name: m.def.name, cla: m.def.cla || 'any', score: m.score }; });
+      },
     };
   }
 

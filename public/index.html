@@ -8,25 +8,27 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to main content</a>
   <header>
     <h1>Data Format Converter</h1>
-    <nav class="tabs" role="tablist">
-      <button class="tab active" data-tab="convert" role="tab">Convert</button>
-      <button class="tab" data-tab="hexeditor" role="tab">Hex editor</button>
-      <button class="tab" data-tab="apdu" role="tab">APDU / Card</button>
-      <button class="tab" data-tab="tlv" role="tab">TLV</button>
-      <button class="tab" data-tab="structure" role="tab">Structure</button>
-      <button class="tab" data-tab="json" role="tab">JSON</button>
-      <button class="tab" data-tab="download" role="tab">Download</button>
+    <nav class="tabs" role="tablist" aria-label="Tools">
+      <button class="tab active" data-tab="convert" role="tab" id="tabbtn-convert" aria-controls="tab-convert" aria-selected="true">Convert</button>
+      <button class="tab" data-tab="hexeditor" role="tab" id="tabbtn-hexeditor" aria-controls="tab-hexeditor" aria-selected="false" tabindex="-1">Hex editor</button>
+      <button class="tab" data-tab="apdu" role="tab" id="tabbtn-apdu" aria-controls="tab-apdu" aria-selected="false" tabindex="-1">APDU / Card</button>
+      <button class="tab" data-tab="tlv" role="tab" id="tabbtn-tlv" aria-controls="tab-tlv" aria-selected="false" tabindex="-1">TLV</button>
+      <button class="tab" data-tab="structure" role="tab" id="tabbtn-structure" aria-controls="tab-structure" aria-selected="false" tabindex="-1">Structure</button>
+      <button class="tab" data-tab="json" role="tab" id="tabbtn-json" aria-controls="tab-json" aria-selected="false" tabindex="-1">JSON</button>
+      <button class="tab" data-tab="download" role="tab" id="tabbtn-download" aria-controls="tab-download" aria-selected="false" tabindex="-1">Download</button>
     </nav>
   </header>
 
-  <main>
+  <main id="main" tabindex="-1">
     <!-- Shared status line -->
-    <div id="status" class="status" role="status" aria-live="polite"></div>
+    <div id="status" class="status" role="status" aria-live="polite" aria-atomic="true"></div>
 
     <!-- Convert -->
-    <section id="tab-convert" class="panel active">
+    <section id="tab-convert" class="panel active" role="tabpanel" aria-labelledby="tabbtn-convert" tabindex="0">
+      <h2 class="visually-hidden">Convert</h2>
       <div class="row">
         <label>Input format
           <select id="inFormat">
@@ -38,45 +40,48 @@
             <option value="text">Text (UTF-8)</option>
           </select>
         </label>
-        <label class="file-btn">Load file<input type="file" id="fileInput" hidden></label>
+        <label class="file-btn">Load file<input type="file" id="fileInput" class="visually-hidden"></label>
         <button id="convertBtn" class="primary">Convert</button>
         <button id="clearBtn">Clear</button>
         <span id="detected" class="muted"></span>
+        <span id="detectChips" class="detect-chips" role="group" aria-label="Possible input formats" hidden></span>
       </div>
-      <textarea id="input" spellcheck="false" placeholder="Paste hex, binary, Base64, JSON, TLV hex or text here..."></textarea>
+      <textarea id="input" aria-label="Input data" aria-describedby="inputError" spellcheck="false" placeholder="Paste hex, binary, Base64, JSON, TLV hex or text here..."></textarea>
+      <p id="inputError" class="field-error" role="alert"></p>
       <p id="inputNote" class="muted note-box" hidden></p>
 
       <div class="outputs">
         <div class="out">
-          <div class="out-head"><h3>Hex</h3>
+          <div class="out-head"><h3 id="outHexLabel">Hex</h3>
             <label class="muted"><input type="checkbox" id="hexSpaced" checked> spaced</label>
-            <button class="copy" data-copy="outHex">Copy</button></div>
-          <textarea id="outHex" readonly spellcheck="false"></textarea>
+            <button class="copy" data-copy="outHex" aria-label="Copy hex">Copy</button></div>
+          <textarea id="outHex" aria-labelledby="outHexLabel" readonly spellcheck="false"></textarea>
         </div>
         <div class="out">
-          <div class="out-head"><h3>Base64</h3>
+          <div class="out-head"><h3 id="outB64Label">Base64</h3>
             <label class="muted"><input type="checkbox" id="b64Url"> URL-safe</label>
-            <button class="copy" data-copy="outB64">Copy</button></div>
-          <textarea id="outB64" readonly spellcheck="false"></textarea>
+            <button class="copy" data-copy="outB64" aria-label="Copy Base64">Copy</button></div>
+          <textarea id="outB64" aria-labelledby="outB64Label" readonly spellcheck="false"></textarea>
         </div>
         <div class="out">
-          <div class="out-head"><h3>Binary</h3><button class="copy" data-copy="outBin">Copy</button></div>
-          <textarea id="outBin" readonly spellcheck="false"></textarea>
+          <div class="out-head"><h3 id="outBinLabel">Binary</h3><button class="copy" data-copy="outBin" aria-label="Copy binary">Copy</button></div>
+          <textarea id="outBin" aria-labelledby="outBinLabel" readonly spellcheck="false"></textarea>
         </div>
         <div class="out">
-          <div class="out-head"><h3>Text (UTF-8)</h3><button class="copy" data-copy="outText">Copy</button></div>
-          <textarea id="outText" readonly spellcheck="false"></textarea>
+          <div class="out-head"><h3 id="outTextLabel">Text (UTF-8)</h3><button class="copy" data-copy="outText" aria-label="Copy text">Copy</button></div>
+          <textarea id="outText" aria-labelledby="outTextLabel" readonly spellcheck="false"></textarea>
         </div>
         <div class="out wide">
-          <div class="out-head"><h3>JSON</h3><button class="copy" data-copy="outJson">Copy</button></div>
-          <textarea id="outJson" readonly spellcheck="false"></textarea>
+          <div class="out-head"><h3 id="outJsonLabel">JSON</h3><button class="copy" data-copy="outJson" aria-label="Copy JSON">Copy</button></div>
+          <textarea id="outJson" aria-labelledby="outJsonLabel" readonly spellcheck="false"></textarea>
         </div>
       </div>
       <p class="muted" id="byteCount" aria-live="polite"></p>
     </section>
 
     <!-- Hex editor -->
-    <section id="tab-hexeditor" class="panel">
+    <section id="tab-hexeditor" class="panel" role="tabpanel" aria-labelledby="tabbtn-hexeditor" tabindex="0">
+      <h2 class="visually-hidden">Hex editor</h2>
       <div class="row">
         <button id="heFromInput" title="Parse the Convert input box into the buffer">Load from Convert input</button>
         <button id="heShowConvert" title="Switch to the Convert tab (it always shows the current buffer)">Show in Convert</button>
@@ -89,13 +94,65 @@
         <button id="heAppend" title="Add a 00 byte at the end">Append 00</button>
         <label>Go to offset <input id="heGoto" class="small" placeholder="0x0"></label>
       </div>
-      <p id="heInfo" class="muted he-info"></p>
-      <p class="muted">Click a byte in the hex or ASCII column and type. <b>Overwrite</b> mode (default) replaces bytes and never grows the data; <b>Insert</b> mode (Insert key or button) inserts at the cursor. Arrows / PageUp / PageDown / Home / End move, Ctrl+Home / Ctrl+End jump to the start / end, Alt+Left / Alt+Right switch hex / ASCII column, Backspace moves left (in insert mode: deletes the previous byte), Delete removes the byte at the cursor, Ctrl+Z / Ctrl+Y undo / redo, Tab leaves the editor. Edits update the Convert tab automatically.</p>
-      <div id="hexEditor" class="hex-editor" tabindex="0"></div>
+      <div class="row he-copy-row" role="group" aria-label="Selection, copy and paste">
+        <button id="heSelAll" type="button" title="Select all bytes (Ctrl+A)">Select all</button>
+        <button id="heSelClear" type="button" title="Clear the selection (Escape)" disabled>Clear selection</button>
+        <label>Copy as <select id="heCopyFmt"></select></label>
+        <button id="heCopy" type="button" title="Copy the selection (or the whole buffer when nothing is selected) in the chosen format">Copy</button>
+        <button id="hePaste" type="button" title="Paste hex at the cursor (inserts in insert mode, overwrites otherwise). Ctrl+V in the editor also works.">Paste hex</button>
+      </div>
+      <div id="hePasteRow" class="row" hidden>
+        <label class="he-grow">Hex to paste <input id="hePasteInput" class="he-grow-in" autocomplete="off" spellcheck="false" placeholder="6F 1A 84 … or 0x6F, 0x1A, …"></label>
+        <button id="hePasteApply" type="button">Paste at cursor</button>
+        <button id="hePasteCancel" type="button">Cancel</button>
+      </div>
+      <div id="heCopyWrap" class="he-copy-wrap" hidden>
+        <div class="row he-copy-head"><p id="heCopyNote" class="muted he-info"></p><button id="heCopyHide" type="button" class="he-mini">Hide</button></div>
+        <textarea id="heCopyOut" class="he-copy-out" readonly aria-label="Copied text" spellcheck="false"></textarea>
+      </div>
+      <p id="heInfo" class="muted he-info" aria-live="polite"></p>
+      <p class="muted">Click a byte in the hex or ASCII column and type. <b>Overwrite</b> mode (default) replaces bytes and never grows the data; <b>Insert</b> mode (Insert key or button) inserts at the cursor. Arrows / PageUp / PageDown / Home / End move, Ctrl+Home / Ctrl+End jump to the start / end, Alt+Left / Alt+Right switch hex / ASCII column, Backspace moves left (in insert mode: deletes the previous byte), Delete removes the byte at the cursor, Ctrl+Z / Ctrl+Y undo / redo, Tab leaves the editor. Edits update the Convert tab automatically.
+        <b>Select</b> a range with Shift+click, Shift+arrows or by dragging; Ctrl+A selects all, Escape clears. Delete / Backspace remove the selection; typing in insert mode replaces it. Ctrl+C copies it in the chosen "Copy as" format, Ctrl+V pastes hex.</p>
+      <div class="he-layout">
+        <div id="hexEditor" class="hex-editor" tabindex="0" role="group" aria-label="Hex editor bytes" aria-describedby="heInfo"></div>
+        <div class="he-side">
+          <details id="heInspPanel" class="he-panel" open>
+            <summary id="heInspTitle">Data inspector</summary>
+            <div class="he-panel-body">
+              <fieldset class="he-endian">
+                <legend>Emphasise</legend>
+                <label><input type="radio" name="heEndian" value="le" checked> Little-endian</label>
+                <label><input type="radio" name="heEndian" value="be"> Big-endian</label>
+              </fieldset>
+              <p id="heInspCap" class="muted he-info"></p>
+              <div class="he-table-wrap">
+                <table id="heInspTable" class="he-table" aria-labelledby="heInspTitle">
+                  <thead><tr><th scope="col">Type</th><th scope="col" class="he-le">Little-endian</th><th scope="col" class="he-be">Big-endian</th></tr></thead>
+                  <tbody id="heInspBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </details>
+          <details id="heSumsPanel" class="he-panel">
+            <summary id="heSumsTitle">Checksums &amp; hashes</summary>
+            <div class="he-panel-body">
+              <p id="heSumsCap" class="muted he-info" aria-live="polite"></p>
+              <button id="heSumsGo" type="button" hidden>Compute now</button>
+              <div class="he-table-wrap">
+                <table class="he-table he-sums" aria-labelledby="heSumsTitle">
+                  <thead><tr><th scope="col">Algorithm</th><th scope="col">Value</th><th scope="col"><span class="he-sr">Copy</span></th></tr></thead>
+                  <tbody id="heSumsBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </details>
+        </div>
+      </div>
     </section>
 
     <!-- APDU / card data -->
-    <section id="tab-apdu" class="panel">
+    <section id="tab-apdu" class="panel" role="tabpanel" aria-labelledby="tabbtn-apdu" tabindex="0">
+      <h2 class="visually-hidden">APDU / card data</h2>
       <div class="row">
         <label>Decode as
           <select id="apduMode"></select>
@@ -111,7 +168,7 @@
         <label class="muted"><input type="checkbox" id="apduAllBits"> show unset bits</label>
         <label class="muted"><input type="checkbox" id="apduShowBytes" checked> show bytes</label>
       </div>
-      <textarea id="apduInput" spellcheck="false" placeholder="Paste a command or response APDU, a trace (lines starting with &gt; and &lt;), TLV, an ATR, ATS, ATQA/SAK, an ISO 14443 frame or a data element value"></textarea>
+      <textarea id="apduInput" aria-label="APDU or card data" spellcheck="false" placeholder="Paste a command or response APDU, a trace (lines starting with &gt; and &lt;), TLV, an ATR, ATS, ATQA/SAK, an ISO 14443 frame or a data element value"></textarea>
       <p class="muted">Decodes ISO/IEC 7816-3/-4, ISO/IEC 14443-3/-4, GlobalPlatform and EMV (contact and contactless) structures, with tag names and bitmaps. Ctrl+Enter decodes.</p>
       <div id="apduView" class="decode-view" hidden>
         <div id="apduOut" class="field-tree"></div>
@@ -124,12 +181,13 @@
     </section>
 
     <!-- TLV -->
-    <section id="tab-tlv" class="panel">
+    <section id="tab-tlv" class="panel" role="tabpanel" aria-labelledby="tabbtn-tlv" tabindex="0">
+      <h2 class="visually-hidden">TLV</h2>
       <div class="split">
         <div>
           <h3>Decode (hex / Base64 input)</h3>
           <div class="row">
-            <select id="tlvInFormat">
+            <select id="tlvInFormat" aria-label="TLV input format">
               <option value="auto">Auto-detect</option>
               <option value="hex">Hex</option>
               <option value="base64">Base64</option>
@@ -141,7 +199,7 @@
             <button id="tlvFromInput">Use Convert input</button>
             <label class="muted"><input type="checkbox" id="tlvShowBytes" checked> show bytes</label>
           </div>
-          <textarea id="tlvInput" spellcheck="false" placeholder="6F1A840E315041592E5359532E4444463031A5088801025F2D02656E"></textarea>
+          <textarea id="tlvInput" aria-label="TLV data to decode (hex or Base64)" spellcheck="false" placeholder="6F1A840E315041592E5359532E4444463031A5088801025F2D02656E"></textarea>
         </div>
         <div>
           <h3>Encode (JSON structure)</h3>
@@ -149,10 +207,10 @@
             <button id="tlvEncodeBtn" class="primary">Encode</button>
             <button id="tlvToJson">Decoded tree to JSON</button>
           </div>
-          <textarea id="tlvJson" spellcheck="false" placeholder='[{"tag":"6F","children":[{"tag":"84","value":"A0000000031010"},{"tag":"50","text":"VISA"}]}]'></textarea>
+          <textarea id="tlvJson" aria-label="TLV structure as JSON" spellcheck="false" placeholder='[{"tag":"6F","children":[{"tag":"84","value":"A0000000031010"},{"tag":"50","text":"VISA"}]}]'></textarea>
           <p class="muted">Each node has <code>tag</code> (hex) and one of <code>value</code> (hex), <code>text</code> (UTF-8) or <code>children</code> (array).</p>
-          <div class="out-head"><h3>Encoded hex</h3><button class="copy" data-copy="tlvEncoded">Copy</button></div>
-          <textarea id="tlvEncoded" readonly spellcheck="false"></textarea>
+          <div class="out-head"><h3 id="tlvEncodedLabel">Encoded hex</h3><button class="copy" data-copy="tlvEncoded" aria-label="Copy encoded hex">Copy</button></div>
+          <textarea id="tlvEncoded" aria-labelledby="tlvEncodedLabel" readonly spellcheck="false"></textarea>
         </div>
       </div>
       <div id="tlvView" class="decode-view" hidden>
@@ -166,7 +224,8 @@
     </section>
 
     <!-- JSON -->
-    <section id="tab-json" class="panel">
+    <section id="tab-json" class="panel" role="tabpanel" aria-labelledby="tabbtn-json" tabindex="0">
+      <h2 class="visually-hidden">JSON</h2>
       <div class="row">
         <label>Indent
           <select id="jsonIndent">
@@ -178,14 +237,16 @@
         <button id="jsonFormat" class="primary">Format</button>
         <button id="jsonMinify">Minify</button>
         <button id="jsonValidate">Validate</button>
-        <button class="copy" data-copy="jsonText">Copy</button>
+        <button class="copy" data-copy="jsonText" aria-label="Copy JSON text">Copy</button>
       </div>
-      <textarea id="jsonText" class="tall" spellcheck="false" placeholder='{"paste":"JSON here"}'></textarea>
+      <textarea id="jsonText" class="tall" aria-label="JSON text" aria-describedby="jsonError" spellcheck="false" placeholder='{"paste":"JSON here"}'></textarea>
+      <p id="jsonError" class="field-error" role="alert"></p>
       <p id="jsonWarn" class="muted json-warn" hidden></p>
     </section>
 
     <!-- Structure (Kaitai Struct formats) -->
-    <section id="tab-structure" class="panel">
+    <section id="tab-structure" class="panel" role="tabpanel" aria-labelledby="tabbtn-structure" tabindex="0">
+      <h2 class="visually-hidden">Structure</h2>
       <div class="row">
         <label>Format
           <select id="stFormat">
@@ -193,7 +254,7 @@
           </select>
         </label>
         <button id="stParse" class="primary">Parse</button>
-        <label class="file-btn">Load file<input type="file" id="stFile" hidden></label>
+        <label class="file-btn">Load file<input type="file" id="stFile" class="visually-hidden"></label>
         <label class="muted"><input type="checkbox" id="stShowBytes" checked> show bytes</label>
       </div>
       <p id="stInfo" class="muted st-info" aria-live="polite"></p>
@@ -211,8 +272,9 @@
     </section>
 
     <!-- Download -->
-    <section id="tab-download" class="panel">
-      <p>Download the current bytes (from the Convert tab or hex editor) as <code>application/octet-stream</code>.</p>
+    <section id="tab-download" class="panel" role="tabpanel" aria-labelledby="tabbtn-download" tabindex="0">
+      <h2 class="visually-hidden">Download</h2>
+      <p>Save the current bytes (from the Convert tab, hex editor, TLV encoder or a loaded file).</p>
       <form id="dlForm" method="post" action="api/download" target="_blank">
         <input type="hidden" name="data" id="dlData">
         <input type="hidden" name="encoding" value="base64">
@@ -224,8 +286,30 @@
               <option value="inline">inline (open in browser)</option>
             </select>
           </label>
+          <label id="dlTypeWrap">Open as
+            <select id="dlType" aria-describedby="dlTypeNote">
+              <option value="application/octet-stream">application/octet-stream</option>
+              <option value="text/plain">text/plain (UTF-8)</option>
+              <option value="application/json">application/json</option>
+              <option value="application/pdf">application/pdf</option>
+              <option value="image/png">image/png</option>
+              <option value="image/jpeg">image/jpeg</option>
+              <option value="image/gif">image/gif</option>
+              <option value="image/webp">image/webp</option>
+              <option value="image/bmp">image/bmp</option>
+              <option value="audio/wav">audio/wav</option>
+              <option value="audio/mpeg">audio/mpeg</option>
+              <option value="video/mp4">video/mp4</option>
+            </select>
+          </label>
           <button type="submit" class="primary">Download</button>
         </div>
+        <fieldset class="dl-mode">
+          <legend>Where the file is built</legend>
+          <label><input type="radio" name="dlMode" value="browser" checked> In the browser (default: no size limit, data never leaves the page)</label>
+          <label><input type="radio" name="dlMode" value="server"> Via the server (<code>POST /api/download</code>, <code>application/octet-stream</code> with <code>Content-Disposition</code>, up to the server's body limit)</label>
+        </fieldset>
+        <p class="muted" id="dlTypeNote">For inline viewing in the browser, pick a type the browser can show. HTML, SVG and XML are deliberately not offered, because they could run scripts.</p>
       </form>
       <p class="muted" id="dlInfo"></p>
       <details>
@@ -249,6 +333,7 @@ curl -X POST http://localhost:8080/api/download \
   <script src="lib/field-offsets.js"></script>
   <script src="lib/fieldtree.js"></script>
   <script src="lib/hexview.js"></script>
+  <script src="lib/inspect.js"></script>
   <script src="app.js"></script>
   <script src="lib/kaitai/KaitaiStream.js"></script>
   <script src="lib/kaitai/inflate.js"></script>

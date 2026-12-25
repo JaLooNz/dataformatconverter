@@ -161,5 +161,27 @@
     return best;
   }
 
-  return { trimTrailing, hex, hexByte, field, pattern, bitmap, bitmapField, bcd, cn, ascii, isPrintable, uint, bcdDate, matchPattern };
+  // Explicit positions (Field.offset / Field.length, absolute within the decoded root).
+  // shiftPos moves every explicit position in a field tree by `delta` bytes, e.g. when a decoded
+  // sub-structure is embedded at a known offset of a larger root; stripPos removes them so the UI
+  // falls back to locating fields by their hex. Both modify the tree in place and return it.
+  function walkPos(f, fn) {
+    if (Array.isArray(f)) { f.forEach(function (x) { walkPos(x, fn); }); return; }
+    if (!f || typeof f !== 'object') return;
+    fn(f);
+    if (f.children) walkPos(f.children, fn);
+  }
+  function shiftPos(field, delta) {
+    walkPos(field, function (f) {
+      if (typeof f.offset === 'number') f.offset += delta;
+      if (typeof f.valueOffset === 'number') f.valueOffset += delta;
+    });
+    return field;
+  }
+  function stripPos(field) {
+    walkPos(field, function (f) { delete f.offset; delete f.length; delete f.valueOffset; delete f.valueLength; });
+    return field;
+  }
+
+  return { trimTrailing, hex, hexByte, field, pattern, bitmap, bitmapField, bcd, cn, ascii, isPrintable, uint, bcdDate, matchPattern, shiftPos, stripPos };
 });

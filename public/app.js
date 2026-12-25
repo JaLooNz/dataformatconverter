@@ -32,20 +32,76 @@
     const a = document.querySelector('.tab.active');
     return a ? a.dataset.tab : '';
   }
-  function showTab(name) {
-    document.querySelectorAll('.tab').forEach((b) => {
+  // WAI-ARIA tabs: roving tabindex, automatic activation, active tab mirrored
+  // in the URL hash (#convert, #apdu, ...). The hash is used for nothing else.
+  const tabButtons = [...document.querySelectorAll('.tab')];
+  const TAB_IDS = tabButtons.map((b) => b.dataset.tab);
+  // opts.focus: move focus to the tab; opts.hash: 'push' | 'replace' | false
+  function showTab(name, opts) {
+    if (!TAB_IDS.includes(name)) return;
+    const o = opts || {};
+    tabButtons.forEach((b) => {
       const on = b.dataset.tab === name;
       b.classList.toggle('active', on);
       b.setAttribute('aria-selected', on ? 'true' : 'false');
+      b.tabIndex = on ? 0 : -1;
+      if (on && o.focus) b.focus();
     });
     document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('active', p.id === 'tab-' + name));
+    const hash = '#' + name;
+    if (o.hash !== false && location.hash !== hash) {
+      try {
+        if (o.hash === 'push') history.pushState(null, '', hash);
+        else history.replaceState(null, '', hash);
+      } catch (e) { /* e.g. sandboxed iframe: the tab still switches */ }
+    }
     if (name === 'convert') showConvert();
     if (name === 'hexeditor') renderHex();
     if (name === 'download') updateDlInfo();
   }
-  document.querySelectorAll('.tab').forEach((btn) => {
-    btn.addEventListener('click', () => showTab(btn.dataset.tab));
+  function tabFromHash() {
+    const h = decodeURIComponent(location.hash.slice(1));
+    return TAB_IDS.includes(h) ? h : '';
+  }
+  tabButtons.forEach((btn) => {
+    btn.addEventListener('click', () => showTab(btn.dataset.tab, { hash: 'push' }));
+    btn.addEventListener('keydown', (e) => {
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      const i = tabButtons.indexOf(btn);
+      let j = -1;
+      if (e.key === 'ArrowRight') j = (i + 1) % tabButtons.length;
+      else if (e.key === 'ArrowLeft') j = (i - 1 + tabButtons.length) % tabButtons.length;
+      else if (e.key === 'Home') j = 0;
+      else if (e.key === 'End') j = tabButtons.length - 1;
+      if (j < 0) return;
+      e.preventDefault();
+      showTab(tabButtons[j].dataset.tab, { focus: true, hash: 'replace' });
+    });
   });
+  window.addEventListener('hashchange', () => {
+    const t = tabFromHash();
+    if (t && t !== activeTab()) showTab(t, { hash: false });
+  });
+  // Skip link: focus <main> without touching the hash (it names the tab).
+  const skip = document.querySelector('.skip-link');
+  if (skip) {
+    skip.addEventListener('click', (e) => {
+      e.preventDefault();
+      $('main').focus();
+    });
+  }
+
+  // Persistent inline error under a control (role=alert); '' clears it.
+  function fieldError(id, controlId, msg) {
+    const el = $(id);
+    if (!el) return;
+    el.textContent = msg || '';
+    const c = $(controlId);
+    if (c) {
+      if (msg) c.setAttribute('aria-invalid', 'true');
+      else c.removeAttribute('aria-invalid');
+    }
+  }
 
   // ---------- Buffer change tracking ----------
   let outputsDirty = true; // output previews don't reflect `bytes`
@@ -110,7 +166,7 @@
   function syncInput() {
     inputStale = false;
     inputEdited = false;
-    $('detected').textContent = '';
+    clearDetect();
     if (bytes.length <= PREVIEW) {
       $('input').value = Codec.bytesToHex(bytes, ' ');
       $('inFormat').value = 'hex';
@@ -261,13 +317,16 @@
     }
     const fmt = $('inFormat').value;
     try {
-      const used = fmt === 'auto' ? Codec.detectFormat(input) : fmt;
+      const cands = fmt === 'auto' || chipChosen ? Codec.detectCandidates(input) : null;
+      const used = fmt === 'auto' ? cands[0].format : fmt;
+      if (cands) showDetect(cands, used); else clearDetect();
       const b = Codec.toBytes(input, used);
-      $('detected').textContent = fmt === 'auto' ? 'Detected: ' + used : '';
       setBytes(b, 'input');
+      fieldError('inputError', 'input', '');
       status('Converted ' + plural(bytes.length, 'byte') + ' from ' + used);
       return true;
     } catch (e) {
+      fieldError('inputError', 'input', e.message);
       status(e.message, true);
       return false;
     }
@@ -278,9 +337,93 @@
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) convert();
   });
   $('input').addEventListener('input', () => { inputEdited = true; });
+
+  // ---------- Auto-detect label and candidate chips ----------
+  // Detection runs in the browser on every (debounced) edit; only the label and
+  // chips update live, the conversion itself still waits for Convert.
+  const LIVE_DETECT_MAX = 64 * 1024;
+  const FORMAT_NAMES = { json: 'JSON', binary: 'binary', hex: 'hex', base64: 'Base64', text: 'text' };
+  // #inFormat was set by clicking a candidate chip. `var` so syncInput() may run before this line.
+  var chipChosen = false;
+  let liveDetectTimer = 0;
+
+  function hideDetect() {
+    $('detected').textContent = '';
+    $('detectChips').replaceChildren();
+    $('detectChips').hidden = true;
+  }
+
+  function clearDetect() {
+    chipChosen = false;
+    hideDetect();
+  }
+
+  // Show "Detected: x"; when the guess is uncertain (top two within 0.2, or the top
+  // below 0.6) also show the candidates as toggle buttons. `used` is the format in use.
+  function showDetect(cands, used) {
+    const top = cands[0];
+    if (!used) used = top.format;
+    $('detected').textContent = 'Detected: ' + FORMAT_NAMES[top.format] +
+      (used !== top.format ? ' (using ' + FORMAT_NAMES[used] + ')' : '');
+    const box = $('detectChips');
+    const unsure = cands.length > 1 && (top.confidence < 0.6 || top.confidence - cands[1].confidence < 0.2);
+    if (!unsure && !chipChosen) {
+      box.replaceChildren();
+      box.hidden = true;
+      return;
+    }
+    const refocus = box.contains(document.activeElement) ? document.activeElement.dataset.format : null;
+    const shown = cands.filter((c, i) => c.format === used || (i < 4 && c.confidence >= 0.1));
+    box.replaceChildren(...shown.map((c) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'detect-chip';
+      b.dataset.format = c.format;
+      b.setAttribute('aria-pressed', String(c.format === used));
+      b.title = c.reason;
+      const name = document.createElement('span');
+      name.textContent = FORMAT_NAMES[c.format];
+      const conf = document.createElement('span');
+      conf.className = 'detect-conf';
+      conf.textContent = Math.round(c.confidence * 100) + '%';
+      b.append(name, ' ', conf);
+      return b;
+    }));
+    box.hidden = false;
+    if (refocus) {
+      const again = box.querySelector('[data-format="' + refocus + '"]');
+      if (again) again.focus();
+    }
+  }
+
+  function liveDetect() {
+    const input = $('input').value;
+    const fmt = $('inFormat').value;
+    if (fmt !== 'auto' && !chipChosen) return;
+    if (!input.trim() || input.length > LIVE_DETECT_MAX) { hideDetect(); return; }
+    showDetect(Codec.detectCandidates(input), fmt === 'auto' ? null : fmt);
+  }
+
+  $('input').addEventListener('input', () => {
+    clearTimeout(liveDetectTimer);
+    liveDetectTimer = setTimeout(liveDetect, 200);
+  });
+  $('detectChips').addEventListener('click', (e) => {
+    const chip = e.target.closest('button[data-format]');
+    if (!chip) return;
+    $('inFormat').value = chip.dataset.format;
+    chipChosen = true;
+    convert();
+  });
+  $('inFormat').addEventListener('change', () => {
+    chipChosen = false;
+    if ($('inFormat').value === 'auto') liveDetect(); else hideDetect();
+  });
+
   $('clearBtn').addEventListener('click', () => {
     $('input').value = '';
-    $('detected').textContent = '';
+    clearDetect();
+    fieldError('inputError', 'input', '');
     setBytes(new Uint8Array(0), 'input');
   });
   $('hexSpaced').addEventListener('change', () => scheduleRender(['outHex']));
@@ -306,6 +449,8 @@
   const COLS = 16;
   const HISTORY = 200; // undo steps
   let sel = 0;
+  let anchor = null; // other end of the selected range (byte index), or null when nothing is selected
+  let navPage = null; // page shown by the page buttons while a range is selected (the cursor stays put)
   let nibble = 0; // 0 = high nibble next, 1 = low nibble next
   let column = 'hex';
   let page = 0;
@@ -313,6 +458,16 @@
   const undoStack = [];
   const redoStack = [];
   const ed = $('hexEditor');
+  const hasInspect = typeof Inspect !== 'undefined';
+  // Inspector / checksum panel state (declared up here: updateHeInfo() uses it)
+  const inspPanel = $('heInspPanel');
+  const sumsPanel = $('heSumsPanel');
+  const SUMS_CONFIRM = 32 * 1024 * 1024; // larger inputs need a click on "Compute now"
+  const SUMS_CHUNK = 1024 * 1024;
+  const SUMS_DEBOUNCE = 250;
+  let sumsTimer = 0;
+  let sumsJob = 0;
+  let sumsKey = ''; // what the checksum table shows (or is computing): "bufVersion:start:end"
 
   function printable(b) {
     return b >= 0x20 && b < 0x7f ? String.fromCharCode(b) : '.';
@@ -320,6 +475,7 @@
   function hex2(b) {
     return (b < 16 ? '0' : '') + b.toString(16).toUpperCase();
   }
+  const hx = (n) => '0x' + n.toString(16).toUpperCase();
   function escapeHtml(s) {
     return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
@@ -331,22 +487,33 @@
   function cellCount() {
     return bytes.length + (insertMode ? 1 : 0);
   }
+  // Selected range {start, end (exclusive)} or null. The insert-mode end cell is never part of it.
+  function getRange() {
+    if (anchor === null || !bytes.length) return null;
+    const a = Math.min(anchor, bytes.length - 1);
+    const b = Math.min(sel, bytes.length - 1);
+    return { start: Math.min(a, b), end: Math.max(a, b) + 1 };
+  }
+
+  let cells = []; // [data-i] elements of the rendered page
+  let painted = ''; // range currently painted ("start:end")
 
   function renderHex() {
     const total = cellCount();
     const pages = Math.max(1, Math.ceil(total / PAGE));
     if (sel > maxSel()) sel = maxSel();
-    page = Math.min(Math.floor(sel / PAGE), pages - 1);
+    page = Math.min(navPage !== null ? navPage : Math.floor(sel / PAGE), pages - 1);
     const start = page * PAGE;
     const end = Math.min(total, start + PAGE);
+    const rg = getRange();
     let h = '<div class="he-nav">';
     if (pages > 1) {
-      h += '<button type="button" data-nav="first"' + (page === 0 ? ' disabled' : '') + '>&laquo;</button> ' +
+      h += '<button type="button" data-nav="first" aria-label="First page"' + (page === 0 ? ' disabled' : '') + '>&laquo;</button> ' +
         '<button type="button" data-nav="-1"' + (page === 0 ? ' disabled' : '') + '>&lsaquo; Prev</button> ' +
         'Page ' + fmtN(page + 1) + ' / ' + fmtN(pages) + ' <span class="muted">(0x' + start.toString(16).toUpperCase() +
         '–0x' + Math.max(start, end - 1).toString(16).toUpperCase() + ')</span> ' +
         '<button type="button" data-nav="1"' + (page === pages - 1 ? ' disabled' : '') + '>Next &rsaquo;</button> ' +
-        '<button type="button" data-nav="last"' + (page === pages - 1 ? ' disabled' : '') + '>&raquo;</button>';
+        '<button type="button" data-nav="last" aria-label="Last page"' + (page === pages - 1 ? ' disabled' : '') + '>&raquo;</button>';
     }
     h += '</div><div class="he-row he-head"><span class="he-off">Offset</span><span class="he-hex">';
     for (let c = 0; c < COLS; c++) h += '<span class="he-b">' + hex2(c) + '</span>';
@@ -359,9 +526,10 @@
       let asc = '';
       for (let i = r; i < r + COLS; i++) {
         if (i < bytes.length) {
-          const s = i === sel ? ' sel' : '';
-          hex += '<span class="he-b' + s + (s && column === 'hex' ? ' focus' : '') + '" data-i="' + i + '" data-col="hex">' + hex2(bytes[i]) + '</span>';
-          asc += '<span class="he-c' + s + (s && column === 'asc' ? ' focus' : '') + '" data-i="' + i + '" data-col="asc">' + escapeHtml(printable(bytes[i])) + '</span>';
+          const s = (i === sel ? ' sel' : '') + (rg && i >= rg.start && i < rg.end ? ' rng' : '');
+          const cur = i === sel;
+          hex += '<span class="he-b' + s + (cur && column === 'hex' ? ' focus' : '') + '" data-i="' + i + '" data-col="hex">' + hex2(bytes[i]) + '</span>';
+          asc += '<span class="he-c' + s + (cur && column === 'asc' ? ' focus' : '') + '" data-i="' + i + '" data-col="asc">' + escapeHtml(printable(bytes[i])) + '</span>';
         } else if (i < end) { // insert-mode end-of-data cell
           const s = i === sel ? ' sel' : '';
           hex += '<span class="he-b he-end' + s + (s && column === 'hex' ? ' focus' : '') + '" data-i="' + i + '" data-col="hex" title="End of data: type to append">__</span>';
@@ -374,12 +542,20 @@
         '<span class="he-hex">' + hex + '</span><span class="he-asc">' + asc + '</span></div>';
     }
     ed.innerHTML = h;
+    cells = Array.from(ed.querySelectorAll('[data-i]'), (e) => { e._i = +e.dataset.i; return e; });
+    painted = rg ? rg.start + ':' + rg.end : '';
     updateHeInfo();
+  }
+
+  function rangeText(r) {
+    const n = r.end - r.start;
+    return 'Selection ' + hx(r.start) + '–' + hx(r.end - 1) + ' (' + r.start + '–' + (r.end - 1) + '), length ' + fmtN(n) + ' (' + hx(n) + ')';
   }
 
   function updateHeInfo() {
     const mode = insertMode ? 'INSERT' : 'OVERWRITE';
     const colName = column === 'hex' ? 'hex' : 'ASCII';
+    const rg = getRange();
     let txt;
     if (!bytes.length) txt = '0 bytes';
     else if (sel >= bytes.length) txt = 'Offset 0x' + sel.toString(16).toUpperCase() + ' (' + sel + ') end of data  |  ' + plural(bytes.length, 'byte');
@@ -388,6 +564,7 @@
       txt = 'Offset 0x' + sel.toString(16).toUpperCase() + ' (' + sel + ')  value 0x' + hex2(b) + ' = ' + b + ' = ' +
         b.toString(2).padStart(8, '0') + '  |  ' + plural(bytes.length, 'byte');
     }
+    if (rg) txt = rangeText(rg) + '  |  ' + txt;
     $('heInfo').textContent = txt + '  |  ' + mode + ', ' + colName + ' column';
     const m = $('heMode');
     m.setAttribute('aria-pressed', insertMode ? 'true' : 'false');
@@ -395,15 +572,24 @@
     $('heCol').querySelectorAll('[data-c]').forEach((s) => s.classList.toggle('on', s.dataset.c === column));
     $('heUndo').disabled = !undoStack.length;
     $('heRedo').disabled = !redoStack.length;
+    $('heSelClear').disabled = !rg;
+    $('heDelete').textContent = rg ? 'Delete selection' : 'Delete byte';
+    updateInspector();
+    scheduleSums();
   }
 
-  // Repaint the selection without rebuilding the page.
+  // Repaint the cursor and range without rebuilding the page.
   function paintSel() {
     ed.querySelectorAll('.sel').forEach((e) => e.classList.remove('sel', 'focus'));
     ed.querySelectorAll('[data-i="' + sel + '"]').forEach((e) => {
       e.classList.add('sel');
       if (e.dataset.col === column) e.classList.add('focus');
     });
+    const rg = getRange();
+    const key = rg ? rg.start + ':' + rg.end : '';
+    if (key === painted) return;
+    painted = key;
+    for (const e of cells) e.classList.toggle('rng', !!rg && e._i >= rg.start && e._i < rg.end && e._i < bytes.length);
   }
   function updateCell(i) {
     ed.querySelectorAll('[data-i="' + i + '"]').forEach((e) => {
@@ -415,10 +601,13 @@
     if (e) e.scrollIntoView({ block: 'nearest' });
   }
 
-  // Move the cursor; `rebuild` forces a full page render (after inserts/deletes).
-  function select(i, rebuild) {
+  // Move the cursor; `rebuild` forces a full page render (after inserts/deletes);
+  // `extend` keeps (or starts) a range from the anchor to the new cursor position.
+  function select(i, rebuild, extend) {
+    if (extend && bytes.length) { if (anchor === null) anchor = Math.min(sel, bytes.length - 1); } else anchor = null;
     sel = Math.max(0, Math.min(maxSel(), i));
     nibble = 0;
+    navPage = null;
     if (rebuild || Math.floor(sel / PAGE) !== page || !ed.querySelector('[data-i]')) renderHex();
     else { paintSel(); updateHeInfo(); }
     scrollToSel();
@@ -432,13 +621,25 @@
     bytes = n;
   }
   function rawDelete(i) {
-    const n = new Uint8Array(bytes.length - 1);
+    rawDeleteRange(i, 1);
+  }
+  function rawInsertRange(i, data) {
+    const n = new Uint8Array(bytes.length + data.length);
     n.set(bytes.subarray(0, i), 0);
-    n.set(bytes.subarray(i + 1), i);
+    n.set(data, i);
+    n.set(bytes.subarray(i), i + data.length);
+    bytes = n;
+  }
+  function rawDeleteRange(i, len) {
+    const n = new Uint8Array(bytes.length - len);
+    n.set(bytes.subarray(0, i), 0);
+    n.set(bytes.subarray(i + len), i);
     bytes = n;
   }
 
   // History ops: {t:'set', i, old, v} | {t:'ins', i, v} | {t:'del', i, v}
+  //   | {t:'setr', i, old: Uint8Array, v: Uint8Array} | {t:'insr', i, v: Uint8Array} | {t:'delr', i, v: Uint8Array}
+  //   | {t:'grp', i, ops: [...]} (applied in order, undone in reverse: one undo step)
   function record(op) {
     undoStack.push(op);
     if (undoStack.length > HISTORY) undoStack.shift();
@@ -448,11 +649,26 @@
     undoStack.length = 0;
     redoStack.length = 0;
     nibble = 0;
+    anchor = null;
+    navPage = null;
   }
   function applyOp(op, reverse) {
-    if (op.t === 'set') bytes[op.i] = reverse ? op.old : op.v;
-    else if ((op.t === 'ins') !== reverse) rawInsert(op.i, op.v);
+    if (op.t === 'grp') {
+      const list = reverse ? op.ops.slice().reverse() : op.ops;
+      for (const o of list) applyOp(o, reverse);
+    } else if (op.t === 'set') bytes[op.i] = reverse ? op.old : op.v;
+    else if (op.t === 'setr') bytes.set(reverse ? op.old : op.v, op.i);
+    else if (op.t === 'insr' || op.t === 'delr') {
+      if ((op.t === 'insr') !== reverse) rawInsertRange(op.i, op.v); else rawDeleteRange(op.i, op.v.length);
+    } else if ((op.t === 'ins') !== reverse) rawInsert(op.i, op.v);
     else rawDelete(op.i);
+  }
+  // Cursor position after (re)doing an op.
+  function opAfter(op) {
+    if (op.t === 'grp') return opAfter(op.ops[op.ops.length - 1]);
+    if (op.t === 'ins') return op.i + 1;
+    if (op.t === 'insr' || op.t === 'setr') return op.i + op.v.length;
+    return op.i;
   }
   function undo() {
     const op = undoStack.pop();
@@ -468,7 +684,7 @@
     applyOp(op, false);
     undoStack.push(op);
     edited();
-    select(op.t === 'set' ? op.i : op.t === 'ins' ? op.i + 1 : op.i, true);
+    select(opAfter(op), true);
   }
 
   function edited() {
@@ -485,10 +701,31 @@
   }
   function setByte(i, v) {
     const last = undoStack[undoStack.length - 1];
+    const tail = last && last.t === 'grp' ? last.ops[last.ops.length - 1] : last;
     // The second nibble of a byte merges into the op of the first one.
-    if (nibble === 1 && last && last.i === i && (last.t === 'set' || last.t === 'ins') && !redoStack.length) last.v = v;
+    if (nibble === 1 && tail && tail.i === i && (tail.t === 'set' || tail.t === 'ins') && !redoStack.length) tail.v = v;
     else record({ t: 'set', i, old: bytes[i], v });
     bytes[i] = v;
+  }
+  // Remove range `r` (may be null) and insert `data` at its start (or at the cursor): one undo step.
+  // Returns the offset just after the inserted bytes.
+  function replaceRange(r, data) {
+    const at = r ? r.start : Math.min(sel, bytes.length);
+    const ops = [];
+    if (r) {
+      ops.push({ t: 'delr', i: at, v: bytes.slice(r.start, r.end) });
+      rawDeleteRange(at, r.end - r.start);
+    }
+    if (data.length === 1) { ops.push({ t: 'ins', i: at, v: data[0] }); rawInsert(at, data[0]); }
+    else if (data.length) { ops.push({ t: 'insr', i: at, v: data.slice() }); rawInsertRange(at, data); }
+    if (ops.length) record(ops.length === 1 ? ops[0] : { t: 'grp', i: at, ops });
+    anchor = null;
+    return at + data.length;
+  }
+  function deleteRange(r) {
+    replaceRange(r, new Uint8Array(0));
+    edited();
+    select(r.start, true);
   }
 
   function typeNibble(v) {
@@ -501,6 +738,15 @@
       else { nibble = 0; updateHeInfo(); }
       return;
     }
+    const rg = getRange();
+    if (rg && insertMode) { // typing replaces the selection
+      replaceRange(rg, Uint8Array.of(v << 4));
+      edited();
+      select(rg.start, true);
+      nibble = 1;
+      return;
+    }
+    if (rg) select(rg.start); // overwrite mode: start typing at the beginning of the selection
     if (insertMode || !bytes.length) {
       insertByte(sel, v << 4);
       edited();
@@ -515,6 +761,14 @@
   }
 
   function typeChar(c) {
+    const rg = getRange();
+    if (rg && insertMode) {
+      replaceRange(rg, Uint8Array.of(c));
+      edited();
+      select(rg.start + 1, true);
+      return;
+    }
+    if (rg) select(rg.start);
     if (insertMode || !bytes.length) {
       insertByte(sel, c);
       edited();
@@ -528,6 +782,8 @@
   }
 
   function backspace() {
+    const rg = getRange();
+    if (rg) return deleteRange(rg);
     if (!insertMode) { // overwrite mode: just move left
       if (nibble === 1) { nibble = 0; updateHeInfo(); } else select(sel - 1);
       return;
@@ -544,15 +800,50 @@
   }
 
   function deleteAtCursor() {
+    const rg = getRange();
+    if (rg) return deleteRange(rg);
     if (sel >= bytes.length) return;
     deleteByte(sel);
     edited();
     select(sel, true);
   }
 
+  // Paste bytes at the cursor: insert mode inserts (replacing a selection), overwrite mode
+  // overwrites from the cursor / selection start and appends what runs past the end.
+  function pasteBytes(data) {
+    if (!data.length) return status('Nothing to paste');
+    const rg = getRange();
+    let end;
+    if (insertMode || !bytes.length) {
+      end = replaceRange(rg, data);
+      status('Inserted ' + plural(data.length, 'byte') + (rg ? ' (replacing ' + plural(rg.end - rg.start, 'byte') + ')' : ''));
+    } else {
+      const at = rg ? rg.start : Math.min(sel, bytes.length);
+      const n = Math.min(data.length, bytes.length - at);
+      const ops = [{ t: 'setr', i: at, old: bytes.slice(at, at + n), v: data.slice(0, n) }];
+      bytes.set(data.subarray(0, n), at);
+      if (n < data.length) {
+        ops.push({ t: 'insr', i: bytes.length, v: data.slice(n) });
+        rawInsertRange(bytes.length, data.subarray(n));
+      }
+      record(ops.length === 1 ? ops[0] : { t: 'grp', i: at, ops });
+      end = at + data.length;
+      status('Overwrote ' + plural(n, 'byte') + (n < data.length ? ', appended ' + plural(data.length - n, 'byte') : ''));
+    }
+    edited();
+    select(end, true);
+  }
+  function pasteText(text) {
+    if (!hasInspect) return;
+    let data;
+    try { data = Inspect.parseHex(text); } catch (e) { status('Paste: ' + e.message, true); return false; }
+    pasteBytes(data);
+    return true;
+  }
+
   function setInsertMode(on) {
     insertMode = on;
-    select(sel, true);
+    select(sel, true, anchor !== null);
   }
   function setColumn(c) {
     column = c;
@@ -563,21 +854,41 @@
 
   ed.addEventListener('click', (e) => {
     const nav = e.target.closest('[data-nav]');
-    if (nav) {
-      const pages = Math.max(1, Math.ceil(cellCount() / PAGE));
-      const d = nav.dataset.nav;
-      const p = d === 'first' ? 0 : d === 'last' ? pages - 1 : Math.max(0, Math.min(pages - 1, page + parseInt(d, 10)));
-      select(p * PAGE, true);
-      ed.scrollTop = 0;
-      ed.focus();
-      return;
-    }
-    const t = e.target.closest('[data-i]');
-    if (!t) return;
-    column = t.dataset.col;
-    select(parseInt(t.dataset.i, 10));
+    if (!nav) return;
+    const pages = Math.max(1, Math.ceil(cellCount() / PAGE));
+    const d = nav.dataset.nav;
+    const p = d === 'first' ? 0 : d === 'last' ? pages - 1 : Math.max(0, Math.min(pages - 1, page + parseInt(d, 10)));
+    if (anchor !== null) { navPage = p; renderHex(); } // keep the selection; Shift+click on this page extends it
+    else select(p * PAGE, true);
+    ed.scrollTop = 0;
     ed.focus();
   });
+
+  // Mouse: click places the cursor, Shift+click extends the selection, dragging selects.
+  let drag = null;
+  ed.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || e.target.closest('[data-nav]')) return;
+    const t = e.target.closest('[data-i]');
+    if (!t) return;
+    e.preventDefault(); // no native text selection; focus is set below
+    column = t.dataset.col;
+    const i = parseInt(t.dataset.i, 10);
+    if (e.shiftKey) select(i, false, true);
+    else { select(i); drag = i; }
+    ed.focus({ preventScroll: true });
+  });
+  ed.addEventListener('mousemove', (e) => {
+    if (drag === null) return;
+    if (!(e.buttons & 1)) { drag = null; return; }
+    const t = e.target.closest && e.target.closest('[data-i]');
+    if (!t) return;
+    const i = parseInt(t.dataset.i, 10);
+    if (i === sel && anchor !== null) return;
+    if (i === drag && anchor === null) return;
+    if (anchor === null) anchor = drag;
+    select(i, false, true);
+  });
+  document.addEventListener('mouseup', () => { drag = null; });
 
   ed.addEventListener('keydown', (e) => {
     const k = e.key;
@@ -586,9 +897,11 @@
       const lk = k.toLowerCase();
       if (lk === 'z' && !e.shiftKey) undo();
       else if (lk === 'y' || (lk === 'z' && e.shiftKey)) redo();
-      else if (k === 'Home') select(0);
-      else if (k === 'End') select(maxSel());
-      else return;
+      else if (k === 'Home') select(0, false, e.shiftKey);
+      else if (k === 'End') select(maxSel(), false, e.shiftKey);
+      else if (lk === 'a') selectAll();
+      else if (lk === 'c') copyAs();
+      else return; // Ctrl+V: the paste event below
       e.preventDefault();
       return;
     }
@@ -599,15 +912,17 @@
       }
       return;
     }
+    const x = e.shiftKey;
     let handled = true;
-    if (k === 'ArrowLeft') select(sel - 1);
-    else if (k === 'ArrowRight') select(sel + 1);
-    else if (k === 'ArrowUp') select(sel - COLS);
-    else if (k === 'ArrowDown') select(sel + COLS);
-    else if (k === 'PageUp') select(sel - PAGE);
-    else if (k === 'PageDown') select(sel + PAGE);
-    else if (k === 'Home') select(sel - (sel % COLS));
-    else if (k === 'End') select(sel - (sel % COLS) + COLS - 1);
+    if (k === 'ArrowLeft') select(sel - 1, false, x);
+    else if (k === 'ArrowRight') select(sel + 1, false, x);
+    else if (k === 'ArrowUp') select(sel - COLS, false, x);
+    else if (k === 'ArrowDown') select(sel + COLS, false, x);
+    else if (k === 'PageUp') select(sel - PAGE, false, x);
+    else if (k === 'PageDown') select(sel + PAGE, false, x);
+    else if (k === 'Home') select(sel - (sel % COLS), false, x);
+    else if (k === 'End') select(sel - (sel % COLS) + COLS - 1, false, x);
+    else if (k === 'Escape') { if (anchor !== null) select(sel); else handled = false; }
     else if (k === 'Insert') setInsertMode(!insertMode);
     else if (k === 'Backspace') backspace();
     else if (k === 'Delete') deleteAtCursor();
@@ -616,6 +931,17 @@
     else handled = false; // Tab / Shift+Tab move focus normally
     if (handled) e.preventDefault();
   });
+  ed.addEventListener('paste', (e) => {
+    const text = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
+    e.preventDefault();
+    pasteText(text);
+  });
+
+  function selectAll() {
+    if (!bytes.length) return status('No data to select');
+    anchor = 0;
+    select(bytes.length - 1, false, true);
+  }
 
   function focusEditor() { ed.focus(); }
   $('heFromInput').addEventListener('click', () => {
@@ -651,6 +977,224 @@
     select(n);
     focusEditor();
   });
+  $('heSelAll').addEventListener('click', () => { selectAll(); focusEditor(); });
+  $('heSelClear').addEventListener('click', () => { select(sel); focusEditor(); });
+
+  // ---- Copy as / paste hex ----
+  const COPY_WARN = 16 * 1024 * 1024; // ask before formatting more than this
+  const COPY_SHOW = 2 * 1024 * 1024; // characters shown in the "copied text" box
+  if (hasInspect) {
+    for (const f of Inspect.FORMATS) {
+      const o = document.createElement('option');
+      o.value = f.id;
+      o.textContent = f.name;
+      $('heCopyFmt').appendChild(o);
+    }
+  }
+  // Synchronous execCommand copy works without a secure context (plain http on a LAN host);
+  // navigator.clipboard is the fallback.
+  function writeClipboard(text) {
+    let ok = false;
+    const onCopy = (e) => { e.clipboardData.setData('text/plain', text); e.preventDefault(); ok = true; };
+    document.addEventListener('copy', onCopy, true);
+    try { document.execCommand('copy'); } catch (err) { ok = false; }
+    document.removeEventListener('copy', onCopy, true);
+    if (ok) return Promise.resolve(true);
+    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text).then(() => true, () => false);
+    return Promise.resolve(false);
+  }
+  function copyAs() {
+    if (!hasInspect) return;
+    const rg = getRange();
+    const r = rg || { start: 0, end: bytes.length };
+    const n = r.end - r.start;
+    if (!n) return status('No data to copy');
+    if (n > COPY_WARN && !window.confirm('Format ' + plural(n, 'byte') + ' for the clipboard? This can take a while and use a lot of memory.')) return;
+    const fmt = $('heCopyFmt').value;
+    const name = $('heCopyFmt').selectedOptions[0].textContent;
+    let out;
+    try { out = Inspect.format(bytes.subarray(r.start, r.end), fmt, { base: r.start }); } catch (e) { return status(e.message, true); }
+    const what = (rg ? 'selection (' + plural(n, 'byte') + ')' : 'whole buffer (' + plural(n, 'byte') + ')') + ' as ' + name;
+    const box = $('heCopyOut');
+    box.value = out.text.length > COPY_SHOW ? out.text.slice(0, COPY_SHOW) + '\n…' : out.text;
+    $('heCopyWrap').hidden = false;
+    writeClipboard(out.text).then((ok) => {
+      const msg = (ok ? 'Copied ' : 'Clipboard not available: select the text below and copy it. Formatted ') + what +
+        (out.warning ? '. ' + out.warning : '') + (out.text.length > COPY_SHOW ? ' (box shows the first ' + fmtN(COPY_SHOW) + ' characters)' : '');
+      $('heCopyNote').textContent = msg;
+      $('heCopyNote').classList.toggle('error-text', !!out.warning || !ok);
+      status(ok ? 'Copied ' + what : 'Clipboard not available', !ok || !!out.warning);
+      if (!ok) { box.focus(); box.select(); }
+    });
+  }
+  $('heCopy').addEventListener('click', copyAs);
+  $('heCopyHide').addEventListener('click', () => { $('heCopyWrap').hidden = true; focusEditor(); });
+
+  function showPasteRow() {
+    $('hePasteRow').hidden = false;
+    $('hePasteInput').focus();
+  }
+  function hidePasteRow() {
+    $('hePasteRow').hidden = true;
+    $('hePasteInput').value = '';
+  }
+  $('hePaste').addEventListener('click', () => {
+    if (navigator.clipboard && navigator.clipboard.readText) {
+      navigator.clipboard.readText().then((t) => { if (pasteText(t)) focusEditor(); else showPasteRow(); }, showPasteRow);
+    } else showPasteRow();
+  });
+  function applyPasteRow() {
+    if (pasteText($('hePasteInput').value)) { hidePasteRow(); focusEditor(); }
+  }
+  $('hePasteApply').addEventListener('click', applyPasteRow);
+  $('hePasteInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); applyPasteRow(); }
+    else if (e.key === 'Escape') { e.preventDefault(); hidePasteRow(); focusEditor(); }
+  });
+  $('hePasteCancel').addEventListener('click', () => { hidePasteRow(); focusEditor(); });
+
+  // ---- Data inspector ----
+  function updateInspector() {
+    if (!hasInspect || !inspPanel.open) return;
+    const rg = getRange();
+    const off = rg ? rg.start : sel;
+    const cap = $('heInspCap');
+    if (!bytes.length) cap.textContent = 'No data.';
+    else if (off >= bytes.length) cap.textContent = 'Cursor is past the end of the data.';
+    else cap.textContent = 'Bytes at offset ' + hx(off) + ' (' + off + ')' + (rg ? ', the start of the selection' : '') + '.';
+    const body = $('heInspBody');
+    const frag = document.createDocumentFragment();
+    for (const r of Inspect.inspect(bytes, off, rg)) {
+      const tr = document.createElement('tr');
+      const th = document.createElement('th');
+      th.scope = 'row';
+      th.textContent = r.label;
+      tr.appendChild(th);
+      if (r.value !== undefined) {
+        const td = document.createElement('td');
+        td.colSpan = 2;
+        td.textContent = r.value;
+        tr.appendChild(td);
+      } else {
+        for (const k of ['le', 'be']) {
+          const td = document.createElement('td');
+          td.className = 'he-' + k;
+          td.textContent = r[k];
+          tr.appendChild(td);
+        }
+      }
+      frag.appendChild(tr);
+    }
+    body.textContent = '';
+    body.appendChild(frag);
+  }
+  function setEmphasis(v) {
+    const t = $('heInspTable');
+    t.classList.toggle('he-emph-le', v !== 'be');
+    t.classList.toggle('he-emph-be', v === 'be');
+  }
+  document.querySelectorAll('input[name="heEndian"]').forEach((r) => r.addEventListener('change', () => { if (r.checked) setEmphasis(r.value); }));
+  setEmphasis('le');
+  inspPanel.addEventListener('toggle', updateInspector);
+
+  // ---- Checksums & hashes (computed in the browser, in chunks, only while the panel is open) ----
+  const useSubtle = !!(self.isSecureContext && self.crypto && crypto.subtle && crypto.subtle.digest);
+
+  function sumsTarget() {
+    const rg = getRange();
+    return rg || { start: 0, end: bytes.length, all: true };
+  }
+  function scheduleSums() {
+    if (!hasInspect || !sumsPanel.open) return;
+    const t = sumsTarget();
+    if (bufVersion + ':' + t.start + ':' + t.end + (t.all ? ':all' : '') === sumsKey) return;
+    clearTimeout(sumsTimer);
+    sumsTimer = setTimeout(() => runSums(false), SUMS_DEBOUNCE);
+  }
+  function sumsRows(values) {
+    const body = $('heSumsBody');
+    const frag = document.createDocumentFragment();
+    for (const a of Inspect.ALGORITHMS) {
+      const tr = document.createElement('tr');
+      const th = document.createElement('th');
+      th.scope = 'row';
+      th.textContent = a.name;
+      const td = document.createElement('td');
+      const code = document.createElement('code');
+      code.textContent = values[a.id] || '…';
+      td.appendChild(code);
+      const tb = document.createElement('td');
+      if (values[a.id]) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'he-mini';
+        b.textContent = 'Copy';
+        b.setAttribute('aria-label', 'Copy ' + a.name);
+        b.dataset.copy = values[a.id].replace(/ \(.*\)$/, '');
+        tb.appendChild(b);
+      }
+      tr.append(th, td, tb);
+      frag.appendChild(tr);
+    }
+    body.textContent = '';
+    body.appendChild(frag);
+  }
+  $('heSumsBody').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-copy]');
+    if (!b) return;
+    writeClipboard(b.dataset.copy).then((ok) => status(ok ? 'Copied ' + b.dataset.copy : 'Clipboard not available', !ok));
+  });
+
+  async function runSums(confirmed) {
+    clearTimeout(sumsTimer);
+    if (!hasInspect || !sumsPanel.open) return;
+    const t = sumsTarget();
+    const key = bufVersion + ':' + t.start + ':' + t.end + (t.all ? ':all' : '');
+    const job = ++sumsJob;
+    sumsKey = key;
+    const n = t.end - t.start;
+    const what = t.all ? 'Whole buffer (' + plural(n, 'byte') + ')' : 'Selection ' + hx(t.start) + '–' + hx(t.end - 1) + ' (' + plural(n, 'byte') + ')';
+    const cap = $('heSumsCap');
+    const go = $('heSumsGo');
+    if (n > SUMS_CONFIRM && !confirmed) {
+      cap.textContent = what + ': ' + (n / 1048576).toFixed(1) + ' MB is large, so checksums are not computed automatically.';
+      go.hidden = false;
+      $('heSumsBody').textContent = '';
+      return;
+    }
+    go.hidden = true;
+    const data = bytes.subarray(t.start, t.end);
+    const values = {};
+    const subtleJobs = [];
+    const hashers = [];
+    for (const a of Inspect.ALGORITHMS) {
+      if (useSubtle && a.subtle) {
+        subtleJobs.push(crypto.subtle.digest(a.subtle, data).then(
+          (buf) => { values[a.id] = Inspect.toHex(new Uint8Array(buf)); },
+          () => { hashers.push([a.id, Inspect.createHasher(a.id).update(data)]); } // unlikely: fall back to JS
+        ));
+      } else hashers.push([a.id, Inspect.createHasher(a.id)]);
+    }
+    const jsList = hashers.slice();
+    cap.textContent = what + ': computing…';
+    sumsRows(values);
+    for (let o = 0; o < n; o += SUMS_CHUNK) {
+      const chunk = data.subarray(o, o + SUMS_CHUNK);
+      for (const h of jsList) h[1].update(chunk);
+      if (n > SUMS_CHUNK) {
+        cap.textContent = what + ': computing… ' + Math.min(100, Math.round(((o + chunk.length) / n) * 100)) + '%';
+        await new Promise((r) => setTimeout(r, 0));
+        if (job !== sumsJob) return;
+      }
+    }
+    await Promise.all(subtleJobs);
+    if (job !== sumsJob) return;
+    for (const [id, h] of hashers) values[id] = h.digest().text;
+    cap.textContent = what + (useSubtle ? '. SHA via Web Crypto; others in JavaScript.' : '. All computed in JavaScript.');
+    sumsRows(values);
+  }
+  sumsPanel.addEventListener('toggle', () => { if (sumsPanel.open) { sumsKey = ''; runSums(false); } else { sumsJob++; clearTimeout(sumsTimer); } });
+  $('heSumsGo').addEventListener('click', () => runSums(true));
 
   // ---------- APDU / card data ----------
   const decoder = (typeof Decoder !== 'undefined') ? Decoder.create(self.DecoderModules || []) : null;
@@ -1006,7 +1550,7 @@
     try {
       const fmt = $('tlvInFormat').value;
       const input = $('tlvInput').value;
-      const used = fmt === 'auto' ? Codec.detectFormat(input) : fmt;
+      const used = fmt === 'auto' ? bestByteFormat(input) : fmt;
       if (used !== 'hex' && used !== 'base64' && used !== 'binary') throw new Error('TLV input must be hex, Base64 or binary');
       const b = Codec.toBytes(input, used);
       lastTlv = Codec.decodeTlv(b, { skipPadding: $('tlvSkipPad').checked });
@@ -1083,10 +1627,12 @@
     const src = $('jsonText').value;
     try {
       $('jsonText').value = fn(src);
+      fieldError('jsonError', 'jsonText', '');
       status(label);
       jsonWarnings(src);
     } catch (e) {
       $('jsonWarn').hidden = true;
+      fieldError('jsonError', 'jsonText', 'Invalid JSON: ' + e.message);
       status('Invalid JSON: ' + e.message, true);
     }
   }
@@ -1094,19 +1640,78 @@
   $('jsonMinify').addEventListener('click', () => jsonAction(Codec.minifyJson, 'Minified'));
   $('jsonValidate').addEventListener('click', () => jsonAction((s) => { JSON.parse(s); return s; }, 'Valid JSON'));
 
+  // For byte-oriented tools (TLV), pick the most likely of hex / Base64 / binary.
+  function bestByteFormat(input) {
+    const c = typeof Codec.detectCandidates === 'function'
+      ? Codec.detectCandidates(input).find((x) => x.format === 'hex' || x.format === 'base64' || x.format === 'binary')
+      : null;
+    return c ? c.format : Codec.detectFormat(input);
+  }
+
   // ---------- Download ----------
+  // Default: build the file in the browser with a Blob (no upload, no size limit).
+  // Optional: POST to /api/download for a server response with Content-Disposition.
+  const DL_SAFE_TYPES = new Set(['application/octet-stream', 'text/plain', 'application/json', 'application/pdf',
+    'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp', 'audio/wav', 'audio/mpeg', 'video/mp4']);
+  function dlMode() {
+    const r = document.querySelector('input[name="dlMode"]:checked');
+    return r ? r.value : 'browser';
+  }
   function updateDlInfo() {
-    $('dlInfo').textContent = plural(bytes.length, 'byte') + ' will be sent.';
+    const mode = dlMode();
+    $('dlTypeWrap').hidden = mode !== 'browser' || $('dlDisp').value !== 'inline';
+    $('dlTypeNote').hidden = $('dlTypeWrap').hidden;
+    $('dlInfo').textContent = plural(bytes.length, 'byte') +
+      (mode === 'browser' ? ' will be saved directly from this page.' : ' will be sent to the server and returned as application/octet-stream.');
+  }
+  function safeFilename(name) {
+    let n = String(name || '').replace(/[\/\\]/g, '_')
+      .replace(/[\x00-\x1f\x7f"\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, '').trim();
+    if (!n || n === '.' || n === '..') n = 'data.bin';
+    return n.slice(0, 200);
+  }
+  function browserDownload() {
+    const inline = $('dlDisp').value === 'inline';
+    let type = inline ? $('dlType').value : 'application/octet-stream';
+    if (!DL_SAFE_TYPES.has(type)) type = 'application/octet-stream';
+    if (type === 'text/plain') type = 'text/plain;charset=utf-8';
+    const blob = new Blob([bytes], { type: type });
+    const url = URL.createObjectURL(blob);
+    if (inline) {
+      const w = window.open(url, '_blank', 'noopener');
+      if (!w) status('The browser blocked the new tab; allow pop-ups for this page or use attachment', true);
+      else status('Opened ' + plural(bytes.length, 'byte') + ' as ' + type.split(';')[0]);
+    } else {
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = safeFilename($('dlName').value);
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      status('Saved ' + a.download + ' (' + plural(bytes.length, 'byte') + ')');
+    }
+    // Give the browser time to start reading the Blob before releasing it.
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
   $('dlForm').addEventListener('submit', (e) => {
     if (!bytes.length) {
       e.preventDefault();
       return status('Nothing to download: convert or load some data first', true);
     }
+    if (dlMode() === 'browser') {
+      e.preventDefault();
+      browserDownload();
+      return;
+    }
     $('dlData').value = Codec.bytesToBase64(bytes);
     // Inline opens a new tab; attachment can stay on this page.
     e.target.target = $('dlDisp').value === 'inline' ? '_blank' : '_self';
   });
+  document.querySelectorAll('input[name="dlMode"]').forEach((r) => r.addEventListener('change', updateDlInfo));
+  $('dlDisp').addEventListener('change', updateDlInfo);
+  updateDlInfo();
 
   scheduleRender();
+  // Restore the tab named in the URL (after all state above is initialised).
+  if (tabFromHash() && tabFromHash() !== activeTab()) showTab(tabFromHash(), { hash: false });
 })();

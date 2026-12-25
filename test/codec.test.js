@@ -43,6 +43,88 @@ test('format detection', () => {
   assert.strictEqual(C.detectFormat('hello world!'), 'text');
 });
 
+test('detectCandidates: shape, ordering and the text fallback', () => {
+  const c = C.detectCandidates('cafe');
+  assert.ok(Array.isArray(c) && c.length >= 2);
+  for (const x of c) {
+    assert.ok(['json', 'binary', 'hex', 'base64', 'text'].includes(x.format));
+    assert.ok(x.confidence >= 0 && x.confidence <= 1);
+    assert.strictEqual(typeof x.reason, 'string');
+  }
+  for (let i = 1; i < c.length; i++) assert.ok(c[i - 1].confidence >= c[i].confidence);
+  assert.ok(C.detectCandidates('}{!').some((x) => x.format === 'text'));
+  assert.deepStrictEqual(C.detectCandidates('').map((x) => x.format), ['text']);
+  assert.strictEqual(C.detectFormat('   '), 'text');
+});
+
+test('detectCandidates: ambiguous short input is reported as ambiguous', () => {
+  const fmts = (s) => C.detectCandidates(s).map((x) => x.format);
+  const ambiguous = (s) => {
+    const c = C.detectCandidates(s);
+    return c[0].confidence < 0.6 || (c.length > 1 && c[0].confidence - c[1].confidence < 0.2);
+  };
+  for (const s of ['cafe', 'face', 'beef', '1234', 'ABCD', 'true', 'Test', '123']) {
+    assert.ok(ambiguous(s), s + ' should be ambiguous');
+    assert.ok(fmts(s).includes('text'), s + ' should offer text');
+  }
+  // Letter-only a-f words: text first, hex still offered.
+  for (const s of ['cafe', 'face', 'beef', 'ABCD']) {
+    assert.strictEqual(C.detectFormat(s), 'text', s);
+    assert.ok(fmts(s).includes('hex'), s);
+  }
+  assert.ok(fmts('1234').includes('hex') && fmts('1234').includes('base64') && fmts('1234').includes('json'));
+  assert.ok(fmts('ABCD').includes('base64'));
+  // Never junk Base64 for words, numbers or odd hex.
+  for (const s of ['true', 'Test', '123', '0x0']) assert.notStrictEqual(C.detectFormat(s), 'base64', s);
+  assert.ok(!fmts('123').includes('base64') && !fmts('0x0').includes('base64'));
+  assert.ok(!fmts('0x0').includes('hex'), 'odd digit count is not hex');
+  assert.strictEqual(C.detectFormat('0x0'), 'text');
+  // JSON scalars count, but below objects/arrays.
+  const jsonConf = (s) => C.detectCandidates(s).find((x) => x.format === 'json').confidence;
+  assert.ok(jsonConf('true') < jsonConf('{"a":1}') && jsonConf('123') < jsonConf('[1]') && jsonConf('"x"') < jsonConf('[1]'));
+  assert.ok(!fmts('Test').includes('json'));
+});
+
+test('detectCandidates: realistic inputs are confident', () => {
+  const top = (s) => C.detectCandidates(s)[0];
+  const confident = (s, fmt) => {
+    const c = C.detectCandidates(s);
+    assert.strictEqual(c[0].format, fmt, s);
+    assert.ok(c[0].confidence >= (fmt === 'text' ? 0.6 : 0.8), s + ' confidence ' + c[0].confidence);
+    if (c[1]) assert.ok(c[0].confidence - c[1].confidence >= 0.2, s + ' should not be ambiguous');
+  };
+  confident('00 A4 04 00 07 A0 00 00 00 03 10 10 00', 'hex');
+  confident('6F1A840E315041592E5359532E4444463031A5088801025F2D02656E', 'hex');
+  confident('0xCA 0xFE', 'hex');
+  confident('de:ad:be:ef', 'hex');
+  confident('iVBORw0KGgo=', 'base64');
+  confident('SGVsbG8gV29ybGQ=', 'base64');
+  confident('{ "name": "card", "aid": [160, 0, 0, 0, 3] }', 'json');
+  confident('01001000 01101001 00100001', 'binary');
+  confident('The quick brown fox jumps over the lazy dog.', 'text');
+  assert.strictEqual(top('naïve café').format, 'text');
+  assert.strictEqual(C.detectFormat('be a bad face'), 'text');
+  assert.strictEqual(C.detectFormat('my_variable_1'), 'text');
+  assert.strictEqual(C.detectFormat('read-only-file'), 'text');
+  assert.ok(!C.detectCandidates('ab+_cd==').some((x) => x.format === 'base64'), 'mixed alphabets');
+  assert.ok(!C.detectCandidates('ab=c').some((x) => x.format === 'base64'), 'data after padding');
+});
+
+test('detectCandidates is linear on large and adversarial input', () => {
+  const inputs = [
+    '0123456789abcdef'.repeat(131072),
+    ' '.repeat(2e6) + 'x',
+    'A'.repeat(1e6) + '='.repeat(1e6) + '!',
+    '0x'.repeat(1e6),
+    '01010101 '.repeat(230000),
+  ];
+  for (const s of inputs) {
+    const t = Date.now();
+    C.detectCandidates(s);
+    assert.ok(Date.now() - t < 1000, 'took ' + (Date.now() - t) + ' ms');
+  }
+});
+
 test('BER-TLV decode of an EMV FCI template', () => {
   const hex = '6F1A840E315041592E5359532E4444463031A5088801025F2D02656E';
   const nodes = C.decodeTlv(C.hexToBytes(hex));

@@ -446,19 +446,197 @@
   }
 
   // ---------- Format detection ----------
-  function detectFormat(str) {
-    const s = String(str).trim();
-    if (!s) return 'text';
-    if ((s[0] === '{' || s[0] === '[') ) {
-      try { JSON.parse(s); return 'json'; } catch (e) { /* fall through */ }
+  //
+  // detectCandidates(str) scores every plausible reading of the input and returns
+  // [{ format, confidence (0..1), reason }] sorted best first; detectFormat(str)
+  // returns the top format. Every scan below is a single pass over the string
+  // (no backtracking regexes), so multi-megabyte inputs stay fast.
+  //
+  // Rules:
+  //  - json:   only when JSON.parse succeeds. Objects/arrays 0.98, strings 0.7,
+  //            true/false/null 0.5, numbers 0.45 (these are also plain text).
+  //  - binary: only 0/1 digits (optional 0b prefixes, separated by whitespace , _)
+  //            whose total length is a multiple of 8. 0.95 when every group is a
+  //            multiple of 8 bits, 0.85 for one run of >= 16 bits, else 0.75.
+  //  - hex:    hex digits (optional 0x prefixes, separators whitespace : , -) with an
+  //            even digit count. 0.97 when separated into even-length groups or
+  //            0x-prefixed (0.55 for a few separated a-f words like 'cafe babe'); length >= 8 with digits and letters 0.9, digits only
+  //            0.7, letters only 0.6. Short (< 8): digits+letters 0.7, digits only
+  //            0.55, letters only ('cafe', 'beef') 0.45 since they are words too.
+  //            Separated groups with odd lengths ('be a bad face') 0.3; mixed-case
+  //            letters -0.15; capped at 0.6 when the input is also valid binary.
+  //  - base64: standard or url-safe alphabet (not both), '=' only as 1-2 padding
+  //            characters, length % 4 == 0 (or unpadded with length >= 8 and
+  //            length % 4 != 1). Starts at 0.35: +0.3 for padding, +0.2 for + / - _
+  //            (+0.05 without mixed case), +0.25 for mixed case with digits (+0.1
+  //            mixed case only), +0.1 for length >= 16; -0.15 for plain words ('Test',
+  //            'true', 'ABCD') or else for a single-case run of >= 8 characters, -0.1
+  //            when it is also valid hex, -0.15 for embedded spaces.
+  //  - text:   always a candidate. 0.3 baseline, 0.5 for a single plain word,
+  //            +0.3 for spaces between mostly-letter content, +0.1 for punctuation (incl. - _),
+  //            +0.3 for non-ASCII characters, -0.2 for control characters.
+  // Ties are broken in the order json, binary, hex, base64, text.
+  const FORMAT_ORDER = ['json', 'binary', 'hex', 'base64', 'text'];
+
+  function isSpaceCode(c) { return c === 32 || c === 9 || c === 10 || c === 13 || c === 11 || c === 12; }
+  function isHexCode(c) { return (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102); }
+
+  function scoreBinary(s) {
+    let total = 0, groups = 0, aligned = true, tok = 0;
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      if (isSpaceCode(c) || c === 44 || c === 95) {
+        if (tok) { groups++; if (tok % 8) aligned = false; tok = 0; }
+        continue;
+      }
+      if (tok === 0 && c === 48 && (s.charCodeAt(i + 1) | 32) === 98) {
+        const n = s.charCodeAt(i + 2);
+        if (n === 48 || n === 49) { i++; continue; }
+      }
+      if (c !== 48 && c !== 49) return null;
+      tok++; total++;
     }
-    const bin = s.replace(/0b/gi, '').replace(/[\s,_]/g, '');
-    if (/^[01]+$/.test(bin) && bin.length % 8 === 0 && bin.length >= 8) return 'binary';
-    const hex = cleanHex(s);
-    if (/^[0-9a-fA-F]+$/.test(hex) && hex.length % 2 === 0) return 'hex';
-    const b64 = s.replace(/\s/g, '');
-    if (/^[A-Za-z0-9+/\-_]+={0,2}$/.test(b64) && trimTrailing(b64, '=').length % 4 !== 1) return 'base64';
-    return 'text';
+    if (tok) { groups++; if (tok % 8) aligned = false; }
+    if (total < 8 || total % 8) return null;
+    if (groups > 1 && aligned) return { confidence: 0.95, reason: groups + ' groups of 8-bit binary' };
+    if (total >= 16) return { confidence: groups > 1 ? 0.8 : 0.85, reason: total + ' binary digits' };
+    return { confidence: 0.75, reason: 'one 8-bit binary group' };
+  }
+
+  function scoreHex(s) {
+    let digits = 0, upper = 0, lower = 0, tok = 0, groups = 0, oddGroups = 0, longGroups = 0, prefixed = 0;
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      if (isSpaceCode(c) || c === 58 || c === 44 || c === 45) {
+        if (tok) { groups++; if (tok % 2) oddGroups++; if (tok > 2) longGroups++; tok = 0; }
+        continue;
+      }
+      if (tok === 0 && c === 48 && (s.charCodeAt(i + 1) | 32) === 120) { prefixed++; i++; continue; }
+      if (!isHexCode(c)) return null;
+      tok++;
+      if (c <= 57) digits++; else if (c <= 70) upper++; else lower++;
+    }
+    if (tok) { groups++; if (tok % 2) oddGroups++; if (tok > 2) longGroups++; }
+    const total = digits + upper + lower;
+    if (!total || total % 2) return null;
+    const letters = upper + lower;
+    let confidence, reason;
+    if ((groups > 1 || prefixed) && oddGroups) {
+      confidence = 0.3; reason = 'hex digits, but in odd-length groups';
+    } else if (groups > 1 || prefixed) {
+      confidence = 0.97; reason = prefixed ? '0x-prefixed hex' : 'separated hex byte groups';
+      if (!digits && !prefixed && longGroups && groups <= 4) { confidence = 0.55; reason = 'separated words made only of a-f letters'; }
+    } else if (total >= 8) {
+      if (digits && letters) { confidence = 0.9; reason = total / 2 + ' hex bytes (digits and letters)'; }
+      else if (digits) { confidence = 0.7; reason = 'even-length run of decimal digits'; }
+      else { confidence = 0.6; reason = 'long run of a-f letters'; }
+    } else if (digits && letters) { confidence = 0.7; reason = 'short hex with digits and letters'; }
+    else if (digits) { confidence = 0.55; reason = 'short even-length number, also valid hex'; }
+    else { confidence = 0.45; reason = 'short a-f word, could also be text'; }
+    if (upper && lower && confidence > 0.3) { confidence -= 0.15; reason += ', mixed case'; }
+    return { confidence, reason };
+  }
+
+  function scoreBase64(s) {
+    let len = 0, pad = 0, upper = 0, lower = 0, digits = 0, std = 0, url = 0, spaces = 0, nonHex = 0;
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      if (isSpaceCode(c)) { if (c === 32 || c === 9) spaces++; continue; }
+      if (c === 61) { pad++; len++; continue; }
+      if (pad) return null; // data after padding
+      if (c >= 65 && c <= 90) upper++;
+      else if (c >= 97 && c <= 122) lower++;
+      else if (c >= 48 && c <= 57) digits++;
+      else if (c === 43 || c === 47) std++;
+      else if (c === 45 || c === 95) url++;
+      else return null;
+      if (!isHexCode(c)) nonHex++;
+      len++;
+    }
+    if (pad > 2 || (std && url) || len === 0) return null;
+    const data = len - pad;
+    if (pad) {
+      if (len % 4) return null;
+    } else if (len % 4) {
+      if (len < 8 || len % 4 === 1) return null;
+    }
+    if (data % 4 === 1) return null;
+    let confidence = 0.35;
+    const why = [];
+    if (pad) { confidence += 0.3; why.push('padding'); }
+    if (std || url) { confidence += upper && lower ? 0.2 : 0.05; why.push(url ? 'url-safe - _' : '+ /'); }
+    if (upper && lower && digits) { confidence += 0.25; why.push('mixed case with digits'); }
+    else if (upper && lower) { confidence += 0.1; why.push('mixed case'); }
+    if (data >= 16) { confidence += 0.1; why.push(data + ' characters'); }
+    const letters = upper + lower;
+    if (letters === data && (!upper || !lower || (upper === 1 && s.charCodeAt(0) >= 65 && s.charCodeAt(0) <= 90))) {
+      confidence -= 0.15; why.push('looks like a plain word');
+    }
+    else if (data >= 8 && !(upper && lower)) { confidence -= 0.15; why.push('single case'); }
+    if (!nonHex && !pad) { confidence -= 0.1; why.push('also valid hex'); }
+    if (spaces) { confidence -= 0.15; why.push('contains spaces'); }
+    return { confidence, reason: 'Base64 alphabet' + (why.length ? ': ' + why.join(', ') : '') };
+  }
+
+  function scoreText(s) {
+    let letters = 0, spaces = 0, punct = 0, nonAscii = 0, control = 0, other = 0;
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) letters++;
+      else if (c === 32 || c === 9 || c === 10 || c === 13) spaces++;
+      else if (c > 127) nonAscii++;
+      else if (c < 32 || c === 127) control++;
+      else if (c === 46 || c === 44 || c === 33 || c === 63 || c === 59 || c === 58 || c === 39 || c === 34 || c === 40 || c === 41 || c === 45 || c === 95) punct++;
+      else other++;
+    }
+    const visible = s.length - spaces;
+    let confidence = 0.3;
+    const why = [];
+    if (letters === s.length && letters <= 20) { confidence = 0.5; why.push('a single word'); }
+    if (spaces && letters * 2 >= visible) { confidence += 0.3; why.push('words separated by spaces'); }
+    if (punct && letters) { confidence += 0.1; why.push('punctuation'); }
+    if (nonAscii) { confidence += 0.3; why.push('non-ASCII characters'); }
+    if (control) { confidence -= 0.2; why.push('control characters'); }
+    return { confidence, reason: why.length ? 'Text: ' + why.join(', ') : 'Text (fallback)' };
+  }
+
+  function scoreJson(s) {
+    const c = s.charCodeAt(0);
+    // Only attempt a parse when the first character can start a JSON value.
+    if (!(c === 123 || c === 91 || c === 34 || c === 45 || (c >= 48 && c <= 57) || c === 116 || c === 102 || c === 110)) return null;
+    let v;
+    try { v = JSON.parse(s); } catch (e) { return null; }
+    if (v !== null && typeof v === 'object') return { confidence: 0.98, reason: 'parses as a JSON ' + (Array.isArray(v) ? 'array' : 'object') };
+    if (typeof v === 'string') return { confidence: 0.7, reason: 'parses as a JSON string' };
+    if (typeof v === 'number') return { confidence: 0.45, reason: 'parses as a JSON number' };
+    return { confidence: 0.5, reason: 'parses as JSON ' + String(v) };
+  }
+
+  function detectCandidates(str) {
+    const s = String(str).trim();
+    if (!s) return [{ format: 'text', confidence: 0.3, reason: 'empty input' }];
+    const out = [];
+    const add = function (format, r) {
+      if (!r) return;
+      const conf = Math.round(Math.max(0, Math.min(1, r.confidence)) * 100) / 100;
+      out.push({ format: format, confidence: conf, reason: r.reason });
+    };
+    add('json', scoreJson(s));
+    const bin = scoreBinary(s);
+    add('binary', bin);
+    const hex = scoreHex(s);
+    if (hex && bin) { hex.confidence = Math.min(hex.confidence, 0.6); hex.reason += ', but also binary'; }
+    add('hex', hex);
+    add('base64', scoreBase64(s));
+    add('text', scoreText(s));
+    out.sort(function (a, b) {
+      return b.confidence - a.confidence || FORMAT_ORDER.indexOf(a.format) - FORMAT_ORDER.indexOf(b.format);
+    });
+    return out;
+  }
+
+  function detectFormat(str) {
+    return detectCandidates(str)[0].format;
   }
 
   function toBytes(str, format) {
@@ -690,7 +868,7 @@
     base64ToBytes, bytesToBase64,
     textToBytes, bytesToText, isValidUtf8,
     formatJson, minifyJson, analyzeJson, validateJson,
-    detectFormat, toBytes,
+    detectFormat, detectCandidates, toBytes,
     decodeTlv, encodeTlv, encodeLength, tlvToEncodable,
   };
 });

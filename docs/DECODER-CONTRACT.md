@@ -7,7 +7,7 @@ Files:
 | File | Owner | Global (browser) |
 | --- | --- | --- |
 | `public/lib/codec.js` | existing | `Codec` (hexToBytes, bytesToHex, decodeTlv, ...) |
-| `public/lib/decode-util.js` | existing | `DecodeUtil` (field, bitmap, bitmapField, bcd, cn, ascii, uint, bcdDate, matchPattern) |
+| `public/lib/decode-util.js` | existing | `DecodeUtil` (field, bitmap, bitmapField, bcd, cn, ascii, uint, bcdDate, matchPattern, shiftPos, stripPos) |
 | `public/lib/dec-core.js` | ISO 7816 core agent | `Decoder` |
 | `public/lib/dec-emv.js` | EMV agent | pushes onto `DecoderModules` |
 | `public/lib/dec-gp.js` | GlobalPlatform agent | pushes onto `DecoderModules` |
@@ -42,8 +42,13 @@ Field {
   severity?: 'info' | 'warn' | 'error'
   bits?: BitRow[]         // from U.bitmap / U.bitmapField
   children?: Field[]
+  offset?: number         // optional explicit position: first byte, absolute within the decoded root
+  length?: number         // optional explicit position: number of bytes
 }
 ```
+
+**Byte positions.** The UI (`field-offsets.js`) finds each child's `hex` inside its parent's `hex` to compute byte offsets. That is unambiguous for children listed in order and contiguous, but can land on the wrong place when bytes repeat (e.g. a search string equal to P1-P2) or when a field's `hex` is not the input bytes (e.g. converted values). In those cases set `offset` and `length` explicitly: they are **absolute within the root field returned by the top-level call** (`decodeCommand`, `decodeAs`, ...; for a command the data field starts at 5, or 7 with extended length). Fields carrying both numbers are not searched; their children are still searched inside their `hex`, starting at `offset`.
+Only decoders that know their absolute position may set them (command decoders, stand-alone decoders). A tag `decode` only sees the value bytes, so it must not set them. A decoder that embeds another decode's output must move the positions with `U.shiftPos(field, delta)` when it knows where the embedded bytes start, or remove them with `U.stripPos(field)` (both in `decode-util.js`).
 
 Use `U.field(name, bytes, value, extra)` and `U.bitmapField(name, bytes, spec)`. Never throw on malformed card data: return a field with `severity: 'error'` and a clear `note`, and keep decoding what you can.
 
@@ -69,10 +74,17 @@ Use `U.field(name, bytes, value, extra)` and `U.bitmapField(name, bytes, spec)`.
 
   // Commands this module knows. Matching: ins equal, and cla class matches:
   //   'iso' = CLA b8 == 0 (interindustry), 'proprietary' = CLA b8 == 1, 'any'.
-  // When several modules match, the core prefers the more specific cla class, then module order.
+  // When several modules match, the core prefers the higher match() score (see below), then the more
+  // specific cla class, then module order. The INS field note lists the other candidates ("Also: ...").
   commands: [
     {
       ins: 0xA8, cla: 'proprietary', name: 'GET PROCESSING OPTIONS', source: 'EMV Book 3 6.5.8',
+      // Optional finer matching on the parsed command (P1/P2, data, trace history).
+      //   false          -> this definition does not apply (it is not listed as an alternative)
+      //   true / number  -> applies; the number is a specificity score (true = 1)
+      //   anything else  -> applies with score 0 (same as having no match function); a throw counts as 0
+      // The core ranks candidates by score, then CLA class specificity, then module order.
+      match?: (cmd, ctx) => number | boolean,
       // Fields describing P1, P2 and the command data (core already adds CLA/INS/Lc/Le fields).
       decode?: (cmd, ctx) => Field[],
       // Fields describing the response data (not the SW). Return null to let the core fall back to generic TLV.
@@ -112,8 +124,14 @@ Use `U.field(name, bytes, value, extra)` and `U.bitmapField(name, bytes, spec)`.
   decodeResponse(bytes, cmd?) => Field           // full response APDU decode (data + SW)
   decodeAs(name, bytes) => Field                 // run a named decoder from any module
   command?: cmd                                  // set when decoding a response to a known command
+  history: cmd[]                                 // previous commands of a trace (parsed), most recent last; [] outside traces.
+                                                 // Set for match(), decode() and decodeResponse(). Up to 64 entries.
 }
 ```
+
+`cmd.history` holds the same array (non-enumerable, so it is not serialised). `decodeTrace` fills it; callers can pass it with `parseCommand(bytes, { history })` / `decodeCommand(bytes, { history })`, where entries are parsed commands or command bytes / hex.
+
+Examples of `match` in the modules: EMV `COMPUTE CRYPTOGRAPHIC CHECKSUM` only for 80 2A 8E 80 (other 80 2A go to GP SCP11 PSO); 80 CA GET DATA goes to GP for GP objects (0066, 00E0, 9F7F, ...), to EMV for EMV objects (9F36, 9F17, DFxx, BF0C, ...) and otherwise to the generic ISO GET DATA; GP `EXTERNAL AUTHENTICATE` scores highest right after an INITIALIZE UPDATE (`ctx.history`, GET RESPONSE skipped) or with CLA 84 + 16 data bytes; EMV `EXTERNAL AUTHENTICATE` applies to CLA 00 with P1 = P2 = 00 and 8-16 bytes of Issuer Authentication Data.
 
 In your own unit tests build a small stand-in `ctx` (or, if `dec-core.js` exists by then, `require('../public/lib/dec-core.js').create([yourModule])`), so you are not blocked on other agents.
 
@@ -122,7 +140,7 @@ In your own unit tests build a small stand-in `ctx` (or, if `dec-core.js` exists
 ```js
 const Decoder = require('./dec-core.js');      // browser: window.Decoder
 const d = Decoder.create(modules);             // browser default: Decoder.create(self.DecoderModules)
-d.decodeCommand(bytes)            -> Field
+d.decodeCommand(bytes, opts?)    -> Field      // opts: { history: cmd[] | hex[] }
 d.decodeResponse(bytes, cmd?)     -> Field
 d.decodeTrace(text)               -> Field[]   // multi-line trace, pairs commands with responses
 d.describeTlv(bytes, parentTag?)  -> Field[]
@@ -130,8 +148,12 @@ d.describeElement(tag, value)     -> Field
 d.decodeAs(name, bytes)           -> Field
 d.decodeAuto(bytes)               -> Field     // best guess
 d.listDecoders()                  -> [{ id, name }]   // for the UI mode selector (includes core ones: 'command', 'response', 'tlv', 'atr', ...)
-d.parseCommand(bytes)             -> cmd
+d.parseCommand(bytes, opts?)      -> cmd        // opts as decodeCommand; insName/moduleId use match() ranking
+d.findCommands(cla, ins)          -> [{ moduleId, name, cla, score }]   // CLA/INS only
+d.findCommands(cmdBytes, opts?)   -> [{ moduleId, name, cla, score }]   // ranked with match()
 ```
+
+ATR (`decodeAs('atr', ...)`): TS = 3B direct; TS = 3F inverse convention, decoded as given when consistent (readers usually report converted bytes), otherwise the bytes after TS are converted (bit order reversed and complemented) if that gives a consistent ATR; TS = 03 is a raw inverse-convention stream and every byte is converted. When bytes were converted the root has `converted` (hex) and a "Converted ATR" child, and children carry explicit `offset`/`length` pointing at the input bytes.
 
 ## Rules
 
