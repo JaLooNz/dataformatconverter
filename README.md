@@ -13,7 +13,7 @@ A small web app with no dependencies for working with binary data. Paste hex, bi
 | **Convert**: one input, every representation<br>![Convert](docs/screenshots/convert.png) | **Hex editor**: overwrite/insert modes, undo, paging<br>![Hex editor](docs/screenshots/hex-editor.png) |
 | **APDU / Card**: bitmaps decoded bit by bit (TVR)<br>![TVR bitmap](docs/screenshots/apdu-bitmap.png) | **APDU / Card**: GlobalPlatform secure channel<br>![GlobalPlatform](docs/screenshots/apdu-globalplatform.png) |
 | **TLV**: named tag tree, JSON round trip<br>![TLV](docs/screenshots/tlv.png) | **JSON**: lossless format/minify with warnings<br>![JSON](docs/screenshots/json.png) |
-| **Download**: inline or attachment<br>![Download](docs/screenshots/download.png) | |
+| **Structure**: Kaitai Struct file format parsing with byte highlighting<br>![Structure](docs/screenshots/structure-elf.png) | **Download**: inline or attachment<br>![Download](docs/screenshots/download.png) |
 
 ## Supported formats
 
@@ -29,6 +29,7 @@ Rows are the input format, columns the output. ⇄ means both directions (conver
 | **UTF-8 text** | ⇄ | ⇄ | ⇄ | — | ⇄ ¹ | → decode | → |
 | **JSON** | ⇄ | ⇄ | ⇄ | ⇄ | ⇄ (format ⇄ minify) | — | → |
 | **TLV JSON structure** ² | → encode | → | → | — | — | ⇄ (tree → JSON → TLV) | → |
+| **Kaitai Struct formats** (PNG, ZIP, ELF, PE, pcap, SQLite, …) | → (hex pane) | — | — | — | — | → decode into a structure tree | → |
 | **Local file** (any type) | → | → | → | → | → ¹ | → decode | ⇄ (re-download) |
 
 ¹ Only when the bytes are valid UTF-8 JSON. JSON is reformatted from its tokens, so big numbers (`12345678901234567890`), `1.0`, escapes and duplicate keys are kept exactly. Duplicate keys and numbers JavaScript would round are reported.
@@ -49,6 +50,7 @@ Input formats are detected automatically (JSON, binary, hex, Base64, then text) 
 | EMV commands | EMV Book 3 §6.5 | SELECT, READ RECORD, GET PROCESSING OPTIONS (format 1/2), GENERATE AC (format 1/2), INTERNAL/EXTERNAL AUTHENTICATE, VERIFY (PIN block), GET DATA, PIN CHANGE/UNBLOCK, APPLICATION/CARD BLOCK, COMPUTE CRYPTOGRAPHIC CHECKSUM, EXCHANGE RELAY RESISTANCE DATA |
 | GlobalPlatform | GP Card Specification 2.3.1, Amendment D (SCP03) | INITIALIZE UPDATE (SCP01/02/03 responses), EXTERNAL AUTHENTICATE security level, INSTALL (every variant), LOAD, DELETE, GET STATUS (TLV and legacy responses, life cycle states, privileges), SET STATUS, PUT KEY, STORE DATA (DGI), CPLC, Card Recognition Data, Key Information Template |
 | Contactless | ISO/IEC 14443-3/-4 | ATQA, SAK, UID (manufacturer), REQA/WUPA/HLTA, ANTICOLLISION/SELECT (BCC), RATS, ATS (FSC, bit rates, FWT/SFGT), PPS, I/R/S blocks with the inner APDU, Type B REQB/ATQB/ATTRIB, CRC_A/CRC_B |
+| File formats | Kaitai Struct format library | Auto-detected by magic bytes and parsed into named fields with byte ranges |
 | Payments messaging | ISO 8583:1987 | Primary/secondary bitmaps to the list of data elements present |
 | BER-TLV | ISO/IEC 8825-1 | Multi-byte tags, short/long/indefinite lengths, constructed tags, 00 (or FF) padding |
 
@@ -59,6 +61,8 @@ Where a meaning is payment-scheme proprietary or edition-dependent, it is labell
 - **Convert**: auto-detects or lets you choose the input format and shows the same bytes as hex, Base64 (standard or URL-safe), binary, UTF-8 text and pretty-printed JSON. Large files (MBs) are shown as previews with "Show all" and full-size Copy.
 - **Hex editor**: offset, hex and ASCII columns; overwrite and insert modes, undo/redo, go-to-offset, paging for large buffers. Edits flow back to the Convert tab.
 - **APDU / Card**: the decoders above, with auto-detect (it lists the alternatives), a decoder picker, single data elements by tag, and built-in examples.
+- **Structure**: identifies file formats by their magic bytes and parses them into a field tree using [Kaitai Struct](https://kaitai.io/) specs (76 formats: images, archives, executables, file systems, media, network captures, fonts and more). Parsing runs offline in a Web Worker with time and size limits. See [public/lib/kaitai/README.md](public/lib/kaitai/README.md) for the format list and licensing.
+- **Byte highlighting**: in the APDU / Card, TLV and Structure tabs, clicking a decoded field highlights its bytes in a hex pane, and hovering a byte shows the field it belongs to.
 - **TLV**: BER-TLV decoder with tag names and interpretation, and an encoder that builds TLV from a JSON structure.
 - **JSON**: format (2 spaces, 4 spaces or tab), minify and validate, with line/column errors.
 - **Download**: sends the current bytes to the server, which returns them as `application/octet-stream` with `Content-Disposition: inline` or `attachment`.
@@ -201,4 +205,4 @@ test/                node:test unit and API tests
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The bundled Kaitai Struct runtime is Apache-2.0, and each generated format parser keeps the license of its `.ksy` spec (CC0-1.0, MIT, BSD, Apache-2.0 or Unlicense). See [public/lib/kaitai/LICENSES.md](public/lib/kaitai/LICENSES.md).
