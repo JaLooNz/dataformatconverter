@@ -3,7 +3,7 @@ name: Test and publish image
 on:
   push:
     branches: [main]
-    tags: ['[0-9][0-9].[0-9][0-9].[0-9][0-9]']
+    tags: ['[0-9][0-9].[0-9][0-9].[0-9][0-9]', '[0-9][0-9].[0-9][0-9].[0-9][0-9].[0-9]*']
   pull_request:
   workflow_dispatch:
 
@@ -67,8 +67,17 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             version="${GITHUB_REF_NAME}"
           else
-            # Releases are named by build date in the project's time zone.
-            version="$(TZ=Asia/Singapore date +%y.%m.%d)"
+            # Releases are named by build date in the project's time zone: yy.mm.dd for the
+            # first release of the day, then yy.mm.dd.1, yy.mm.dd.2, ... A published tag never moves.
+            day="$(TZ=Asia/Singapore date +%y.%m.%d)"
+            existing="$(git ls-remote --tags origin "refs/tags/${day}*" | sed 's#.*refs/tags/##; s#\^{}$##' | sort -u)"
+            if ! printf '%s\n' "$existing" | grep -Fqx "$day"; then
+              version="$day"
+            else
+              n=1
+              while printf '%s\n' "$existing" | grep -Fqx "${day}.${n}"; do n=$((n+1)); done
+              version="${day}.${n}"
+            fi
           fi
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "Release version: ${version}"
@@ -191,8 +200,8 @@ jobs:
           readme-filepath: ./README.md
 
   release:
-    # After images are published from main (or a date tag), create or update the GitHub
-    # Release named yy.mm.dd with the top CHANGELOG.md section and an SPDX SBOM.
+    # After images are published from main, tag the commit yy.mm.dd (or yy.mm.dd.N) and
+    # create the GitHub Release with the top CHANGELOG.md section and an SPDX SBOM.
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')
     needs: image
     runs-on: ubuntu-latest
@@ -242,14 +251,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if gh release view "$VERSION" >/dev/null 2>&1; then
-            # A later build on the same day: move the tag to this commit and refresh the release.
-            if [ "${GITHUB_REF_TYPE}" != "tag" ]; then
-              gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/${VERSION}" -f sha="${GITHUB_SHA}" -F force=true
-            fi
-            gh release edit "$VERSION" --notes-file release-notes.md --latest
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && gh release view "$VERSION" >/dev/null 2>&1; then
+            # A tag pushed by hand whose release already exists: refresh its notes and SBOM.
+            gh release edit "$VERSION" --notes-file release-notes.md
             gh release upload "$VERSION" dataformatconverter-sbom.spdx.json --clobber
           else
+            # Creates the git tag ${VERSION} on this commit and the release in one step.
             gh release create "$VERSION" --title "$VERSION" --target "${GITHUB_SHA}" \
               --notes-file release-notes.md --latest dataformatconverter-sbom.spdx.json
           fi

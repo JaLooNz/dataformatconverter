@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to this project are recorded here. Releases are named by build date as `yy.mm.dd` (Asia/Singapore time). Every push to `main` publishes images tagged with that date and `latest`, and creates or updates the GitHub Release of the same name with the newest section below.
+All notable changes to this project are recorded here. Releases are named by build date as `yy.mm.dd` (Asia/Singapore time). Every push to `main` publishes images tagged with that date and `latest`, and the pipeline creates the git tag and GitHub Release of the same name with the newest section below. Later releases on the same day get a suffix: `yy.mm.dd.1`, `yy.mm.dd.2`, ...
 
 ## [26.12.25] - 2026-12-25
 
