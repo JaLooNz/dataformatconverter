@@ -14,7 +14,7 @@ RUN npm test
 # ---- Stage 2: runtime ----
 # Distroless image: Node.js only, no shell or package manager, runs as non-root.
 # Pinned by digest; Renovate opens PRs when a new digest is published.
-FROM gcr.io/distroless/nodejs22-debian12:nonroot@sha256:13593b7570658e8477de39e2f4a1dd25db2f836d68a0ba771251572d23bb4f8e
+FROM gcr.io/distroless/nodejs22-debian13:nonroot@sha256:985b7a195968208e02e7af9713e0941b395b71a0cc861f218991076a73a28533
 WORKDIR /app
 ENV NODE_ENV=production \
     PORT=8080 \

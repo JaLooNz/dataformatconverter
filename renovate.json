@@ -14,7 +14,7 @@
     {
       "description": "Keep the Node.js base images on the 22 line until the app is tested on a newer major.",
       "matchDatasources": ["docker"],
-      "matchPackageNames": ["node", "gcr.io/distroless/nodejs22-debian12"],
+      "matchPackageNames": ["node", "gcr.io/distroless/nodejs22-debian13"],
       "matchUpdateTypes": ["major"],
       "enabled": false
     },
