@@ -126,6 +126,8 @@ docker run --rm -p 127.0.0.1:3000:3000 -e PORT=3000 -e MAX_BODY_BYTES=52428800 d
 - **GitHub Container Registry**: `ghcr.io/jaloonz/dataformatconverter`. This uses the built-in `GITHUB_TOKEN`, so no setup is needed.
 - **Docker Hub**: `docker.io/<DOCKERHUB_USERNAME>/dataformatconverter`. Add the repository secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` (a Docker Hub access token) under *Settings → Secrets and variables → Actions*. Until they exist, this push is skipped and the ghcr.io push still runs.
 
+Each build is also scanned with [Trivy](https://trivy.dev/): results go to the repository's *Security → Code scanning* page, and the build fails on fixable critical or high vulnerabilities. Base images are pinned by digest, and [Renovate](https://docs.renovatebot.com/) (`renovate.json`) opens weekly pull requests to refresh those digests and the GitHub Actions versions.
+
 Tags: `latest` (default branch), `sha-<commit>`, and `1.2.3` / `1.2` for `v1.2.3` git tags. Pull requests build the image but don't push it.
 
 ## Security
@@ -207,7 +209,8 @@ public/lib/dec-14443.js    ISO 14443-3/-4 frames and CRCs
 docs/DECODER-CONTRACT.md   How decoder modules plug into the core
 public/style.css     Styles (light and dark)
 Dockerfile           Multi-stage build (test, then distroless runtime)
-.github/workflows/   CI: test, build and push images to ghcr.io and Docker Hub
+.github/workflows/   CI: test, build, scan and push images to ghcr.io and Docker Hub
+renovate.json        Renovate config (base image digests, GitHub Actions)
 docs/screenshots/    Screenshots used in this README
 test/                node:test unit and API tests
 ```
