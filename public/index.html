@@ -357,6 +357,13 @@
             </select>
             <label class="muted"><input type="checkbox" id="tlvSkipPad" checked> skip 00/FF padding</label>
             <label class="muted"><input type="checkbox" id="tlvNamed" checked> name and interpret tags</label>
+            <label class="muted">Kernel
+              <select id="tlvKernel" title="Contactless kernel for tags whose meaning depends on it (e.g. AIP 82, TVR 95)">
+                <option value="auto">Auto</option>
+                <option value="2">C-2</option>
+                <option value="8">C-8</option>
+              </select>
+            </label>
             <button id="tlvDecodeBtn" class="primary">Decode</button>
             <button id="tlvFromInput">Use Convert input</button>
             <label>Example
@@ -538,6 +545,7 @@ curl -X POST http://localhost:8080/api/download \
   <script src="lib/codec.js"></script>
   <script src="lib/decode-util.js"></script>
   <script src="lib/dec-emv.js"></script>
+  <script src="lib/dec-c8.js"></script>
   <script src="lib/dec-gp.js"></script>
   <script src="lib/dec-14443.js"></script>
   <script src="lib/dec-8583.js"></script>

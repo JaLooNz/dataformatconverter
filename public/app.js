@@ -1429,6 +1429,28 @@
     '40 26 [FB] (480 ms)',
   ].join('\n');
 
+  // Made-up EMV Kernel 8 (Book C-8) exchange: invented AID (F0...), keys, MACs and cryptograms.
+  const C8_TRACE_EXAMPLE = [
+    '> 00A404000E325041592E5359532E444446303100',
+    '< 6F31840E325041592E5359532E4444463031A51FBF0C1C611A4F07F000000008000150084B45524E454C20388701019F2A0108 9000',
+    '> 00A4040007F000000008000100',
+    '< 6F308407F0000000080001A52550084B45524E454C20388701019F38089F2B089E409F3704BF0C0A9F2C0702010203800000 9000',
+    '> 80A800004E834C0280010102FF00000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F202122232425262728292A2B2C2D2E2F303132333435363738393A3B3C3D3E3F40A1B2C3D400',
+    '< 776E82020109940808010100100101009F810340808182838485868788898A8B8C8D8E8F909192939495969798999A9B9C9D9E9FA0A1A2A3A4A5A6A7A8A9AAABACADAEAFB0B1B2B3B4B5B6B7B8B9BABBBCBDBEBF8C159F02069F03069F1A0295055F2A029A039C019F37049F36020001 9000',
+    '> 80EA0000041122334400',
+    '< 800A55667788001000300018 9000',
+    '> 00B2010C00',
+    '< 70145A0854133300896000105F24032712315F340101 9000',
+    '> 00B2011400',
+    '< DA100F1E2D3C4B5A69788796A5B4C3D2E1F0 9000',
+    '> 84320000039F811100',
+    '< 00112233445566778899AABBCCDDEEFF0102030405060708 9000',
+    '> 80AE80801D00000000100000000000000002500000000080097826122500A1B2C3D400',
+    '< 77439F2701809F360200019F810201029F81040500000000809F260811223344556677889F10120110A00000000000000000000000000000FF9F810508A1A2A3A4A5A6A7A8 9000',
+    '> 8434000010FFEEDDCCBBAA9988776655443322110000',
+    '< 1122334455667788 9000',
+  ].join('\n');
+
   const APDU_EXAMPLES = [
     ['Reader log (driver + RF noise)', 'trace', READER_LOG_EXAMPLE],
     ['Reader log with masked card data (X)', 'trace', MASKED_LOG_EXAMPLE],
@@ -1441,6 +1463,7 @@
       '< 800E1980080101001001020118010200 9000\n' +
       '> 80AE80001D000000001000000000000000070200000000000702241225001234567800\n' +
       '< 80128000123456789ABCDEF01206010A03A00000 9000'],
+    ['EMV Kernel 8 (C-8) trace (PPSE, SELECT, GPO, relay resistance, READ RECORD, READ DATA, GENERATE AC, WRITE DATA)', 'trace', C8_TRACE_EXAMPLE],
     ['SELECT PPSE command', 'command', '00A404000E325041592E5359532E444446303100'],
     ['GlobalPlatform secure channel (INITIALIZE UPDATE, EXTERNAL AUTHENTICATE)', 'trace',
       '> 80500000081122334455667788 00\n' +
@@ -1867,6 +1890,7 @@
   const TLV_EXAMPLES = [
     ['Reader log (TLV values among other output)', TLV_LOG_EXAMPLE],
     ['FCI template (SELECT response data)', '6F1F8407A0000000041010A514500A4D6173746572436172648701015F2D02656E'],
+    ['EMV Kernel 8 (C-8) Data Record (BF8102) and Outcome Parameter Set', 'BF81022982020109950580000000829F1D086C800090000000009F81040500000000829F810D0270FC9F2701809F8210081020F0F0B0F0FF00'],
     ['Masked record (X, one mask shorter than its length)', '702557135413XXXXXXXX0010D2512XXXXXXXXXXXXXXXXF5A085413XXXX00105F2403251231'],
   ];
 
@@ -1903,13 +1927,17 @@
   const tlvLog = hasTraceLog ? createLogUi({ fieldset: 'tlvLogChannels', groups: 'tlvLogGroups', summary: 'tlvLogSummary' }, 'tlv', () => runTlv())
     : { use() { throw new Error('Log support failed to load'); }, summary() {}, hide() {} };
 
+  // Kernel chosen for kernel-dependent tags (Auto = detected from the data).
+  function tlvKernelOpts() { return { kernel: $('tlvKernel').value }; }
+
   // TLV values in a reader log: each one its own root ("Line 6 · DATA FINAL OUTCOME").
   function runTlvLog(input, src) {
     const st = tlvLog.use(input, src);
     const items = TraceLog.tlvItems(st.result, [...st.included]);
     const named = decoder && $('tlvNamed').checked;
     const raw = { describeTlv: (b) => tlvNodesToFields(Codec.decodeTlv(b, { skipPadding: $('tlvSkipPad').checked }), b) };
-    const fields = TraceLog.decodeTlvItems(items, named ? decoder : raw, hasMasked ? Masked : null);
+    const kernel = { describeTlv: (b) => decoder.describeTlv(b, undefined, tlvKernelOpts()) };
+    const fields = TraceLog.decodeTlvItems(items, named ? kernel : raw, hasMasked ? Masked : null);
     lastTlv = null;
     tlvLog.summary(TraceLog.summary(st.result, [...st.included], 'tlv', items.length, { source: src === 'frames' ? 'Frame capture' : 'Reader log' }));
     if (!fields.length) throw new Error('No TLV values in the chosen channels');
@@ -1939,7 +1967,7 @@
       lastTlv = Codec.decodeTlv(b, { skipPadding: $('tlvSkipPad').checked });
       let fields;
       if (decoder && $('tlvNamed').checked) {
-        fields = decoder.describeTlv(b);
+        fields = decoder.describeTlv(b, undefined, tlvKernelOpts());
         if (hasViews) FieldOffsets.annotateList(fields, Codec.bytesToHex(b), 0);
       } else {
         fields = tlvNodesToFields(lastTlv, b);
@@ -1957,6 +1985,7 @@
     }
   }
   $('tlvDecodeBtn').addEventListener('click', runTlv);
+  $('tlvKernel').addEventListener('change', () => { if ($('tlvInput').value.trim()) runTlv(); });
   TLV_EXAMPLES.forEach((ex, i) => {
     const o = document.createElement('option');
     o.value = String(i);

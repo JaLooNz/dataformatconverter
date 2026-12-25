@@ -87,6 +87,17 @@ test.describe('TLV tab', () => {
     await expect(page.locator('#tlvEncoded')).toHaveValue('6F0F8407A0000000031010500456495341');
   });
 
+  test('kernel choice changes kernel-dependent tags (AIP in Kernel 8)', async ({ page }) => {
+    await page.goto('/#tlv');
+    await page.fill('#tlvInput', '82020109');
+    await page.click('#tlvDecodeBtn');
+    await expect(page.locator('#tlvTree')).toContainText('CDA supported');
+    await page.selectOption('#tlvKernel', '8');
+    await expect(page.locator('#tlvTree')).toContainText('Local authentication supported');
+    await page.selectOption('#tlvKernel', '2');
+    await expect(page.locator('#tlvTree')).toContainText('CDA supported');
+  });
+
   test('raw (unnamed) mode and Base64 input', async ({ page }) => {
     await page.goto('/#tlv');
     await page.uncheck('#tlvNamed');

@@ -12,6 +12,7 @@ Files:
 | `public/lib/dec-emv.js` | EMV agent | pushes onto `DecoderModules` |
 | `public/lib/dec-gp.js` | GlobalPlatform agent | pushes onto `DecoderModules` |
 | `public/lib/dec-14443.js` | ISO 14443 agent | pushes onto `DecoderModules` |
+| `public/lib/dec-c8.js` | EMV Kernel 8 | pushes onto `DecoderModules` (after `dec-emv.js`, whose helpers it reuses) |
 
 Read `public/lib/codec.js` and `public/lib/decode-util.js` first; use their helpers rather than re-implementing hex/BCD/bitmap code.
 
@@ -72,6 +73,16 @@ Use `U.field(name, bytes, value, extra)` and `U.bitmapField(name, bytes, spec)`.
   // contextTags[parentTag][tag] = tag definition as above. Checked before `tags`.
   contextTags: { 'E3': { '9F70': { name: 'Life Cycle State', decode } } },
 
+  // Contactless kernels: tags whose meaning depends on the kernel (e.g. AIP '82' in Kernel 8).
+  // kernelTags[kernelId][tag] = tag definition. Used instead of `tags` when that kernel is in effect
+  // (after contextTags). While the kernel is unknown the generic meaning is shown and the core adds a
+  // note "In Kernel 8: <name> = <value> (<source>)." for each kernel-specific alternative.
+  kernelTags?: { '8': { '82': { name: 'Application Interchange Profile', decode } } },
+  // Kernel in effect, from trace context or data: return a kernel number as a string ('8', '2') or null.
+  // info = { history: cmd[] (entries carry the response bytes as non-enumerable `response` in traces),
+  //          command: cmd | null, data: Uint8Array | null (response data without SW, or a TLV string) }
+  detectKernel?: (info) => string | null,
+
   // Commands this module knows. Matching: ins equal, and cla class matches:
   //   'iso' = CLA b8 == 0 (interindustry), 'proprietary' = CLA b8 == 1, 'any'.
   // When several modules match, the core prefers the higher match() score (see below), then the more
@@ -124,6 +135,7 @@ Use `U.field(name, bytes, value, extra)` and `U.bitmapField(name, bytes, spec)`.
   decodeResponse(bytes, cmd?) => Field           // full response APDU decode (data + SW)
   decodeAs(name, bytes) => Field                 // run a named decoder from any module
   command?: cmd                                  // set when decoding a response to a known command
+  kernel: string | null                          // contactless kernel in effect ('8', '2', ...) or null when unknown
   history: cmd[]                                 // previous commands of a trace (parsed), most recent last; [] outside traces.
                                                  // Set for match(), decode() and decodeResponse(). Up to 64 entries.
 }
@@ -144,8 +156,9 @@ d.decodeCommand(bytes, opts?)    -> Field      // opts: { history: cmd[] | hex[]
 d.decodeResponse(bytes, cmd?)     -> Field
 d.decodeTrace(text, opts?)        -> Field[]   // multi-line trace, pairs commands with responses
 d.decodeTrace(entries, opts?)     -> Field[]   // pre-extracted log entries (see below)
-d.describeTlv(bytes, parentTag?)  -> Field[]
+d.describeTlv(bytes, parentTag?, opts?) -> Field[]   // opts.kernel: '8' | 'C-8' | '2' | 'auto' (default: detect from the data)
 d.describeElement(tag, value)     -> Field
+d.detectKernel({ history?, command?, data? }) -> string | null
 d.decodeAs(name, bytes)           -> Field
 d.decodeAuto(bytes)               -> Field     // best guess
 d.listDecoders()                  -> [{ id, name }]   // for the UI mode selector (includes core ones: 'command', 'response', 'tlv', 'atr', ...)
@@ -162,6 +175,8 @@ d.findCommands(cmdBytes, opts?)   -> [{ moduleId, name, cla, score }]   // ranke
 { line, label, channel?, dir: 'C' | 'R' | null, hex, error?, as?, note?, responseTimeUs? }
 ```
 
+Contactless kernel: `decodeCommand` / `parseCommand` / `decodeTrace` take `opts.kernel` (and `decodeResponse(bytes, cmd, opts)` a third argument); without it the kernel comes from the modules' `detectKernel`. `decodeTrace` keeps each response on its history entry (non-enumerable `response`), so detection can use the PPSE Kernel Identifier (`9F2A`) of the selected AID.
+
 - `dir: 'C'` / `'R'` entries are paired exactly like trace lines (61XX chaining, `ctx.history`). A command followed by another command gets a "Response N: no response" warning field instead of being paired with the later response; so does a command left open at the end.
 - An entry with `as` is decoded with `decodeAs(as, bytes)` (`'auto'` = `decodeAuto`), as is one with no direction; neither affects the pairing. `as: null` means "do not decode": the entry is listed with its `note`.
 - Every field from an entry gets a note starting with its source, `Line 412 · pTxBuffer.`, then the entry's `note` and, with `responseTimeUs`, "Card responded in 11 ms.". The entry is kept on the field as the non-enumerable `traceEntry`.
@@ -171,7 +186,7 @@ ATR (`decodeAs('atr', ...)`): TS = 3B direct; TS = 3F inverse convention, decode
 
 ## Rules
 
-- Be accurate to the specifications (ISO/IEC 7816-3/-4, ISO/IEC 14443-3/-4, GlobalPlatform Card Spec 2.3.x, EMV 4.4 Books 1-4, EMV Contactless Books C-2/C-3). Where you are unsure of a meaning, say "RFU" or "proprietary" rather than invent one, and put the spec section in `source`/`note`.
+- Be accurate to the specifications (ISO/IEC 7816-3/-4, ISO/IEC 14443-3/-4, GlobalPlatform Card Spec 2.3.x, EMV 4.4 Books 1-4, EMV Contactless Books C-2/C-3/C-8). Where you are unsure of a meaning, say "RFU" or "proprietary" rather than invent one, and put the spec section in `source`/`note`.
 - Uppercase hex everywhere. Tags as uppercase hex strings.
 - Only edit the files you own plus your own `test/dec-<id>.test.js`. Don't touch `codec.js`, `decode-util.js`, `server.js` or anything in `public/` that isn't yours. If you need a helper in `decode-util.js`, put a local one in your module instead.
 - `node --test test/*.test.js` must pass.

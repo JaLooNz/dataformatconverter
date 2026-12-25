@@ -61,6 +61,7 @@ Input formats are detected automatically, or you can choose one by hand. When sh
 | ATR | ISO/IEC 7816-3 | TS, T0, TA/TB/TC/TD chain (Fi/Di, guard time, T=0/1/15, IFSC/BWI/CWI), historical bytes (compact-TLV), TCK |
 | File control | ISO/IEC 7816-4 | FCI `6F`, FCP `62` (file descriptor, life cycle status), FMD `64`, OIDs |
 | EMV data elements | EMV 4.4 Books 1-4, Contactless Books C-2/C-3 | All Annex A tags; bitmaps for AIP, AUC, TVR, TSI, CVM Results, Terminal Capabilities, Additional Terminal Capabilities, TTQ, CTQ, CID, IAC/TAC; CVM List, AFL, DOLs, Track 1/2 (Luhn check, service code), Issuer Application Data (Visa / M/Chip), amounts, dates, currency and country codes, AIDs |
+| EMV Kernel 8 | EMV Contactless Book C-8 v1.2 | Kernel 8 data objects (9F81xx, 9F82xx, BF81xx, Kernel / Card Qualifier, Card Key Data, Data Envelopes 1-10); bitmaps for the Kernel 8 AIP, TVR / Card TVR / TACs, Terminal Capabilities, Terminal Risk Management Data, Card Capabilities Information, Kernel Configuration, Outcome Parameter Set; Error Indication, UIRD, Restart Indicator, message identifiers; commands GPO, EXCHANGE RELAY RESISTANCE DATA, READ RECORD (encrypted `DA` records), READ DATA, GENERATE AC, WRITE DATA. Tags coded differently in Kernel 8 use the kernel found in the trace or data (PPSE Kernel Identifier, Kernel 8 only objects or commands) or the one chosen (TLV tab *Kernel*, *EMV Kernel 8 (C-8) data* decoder); otherwise the generic meaning is shown with an "In Kernel 8: …" note |
 | EMV commands | EMV Book 3 §6.5 | SELECT, READ RECORD, GET PROCESSING OPTIONS (format 1/2), GENERATE AC (format 1/2), INTERNAL/EXTERNAL AUTHENTICATE, VERIFY (PIN block), GET DATA, PIN CHANGE/UNBLOCK, APPLICATION/CARD BLOCK, COMPUTE CRYPTOGRAPHIC CHECKSUM, EXCHANGE RELAY RESISTANCE DATA |
 | GlobalPlatform | GP Card Specification 2.3.1, Amendment D (SCP03) | INITIALIZE UPDATE (SCP01/02/03 responses), EXTERNAL AUTHENTICATE security level, INSTALL (every variant), LOAD, DELETE, GET STATUS (TLV and legacy responses, life cycle states, privileges), SET STATUS, PUT KEY, STORE DATA (DGI), CPLC, Card Recognition Data, Key Information Template |
 | Contactless | ISO/IEC 14443-3/-4 | ATQA, SAK, UID (manufacturer), REQA/WUPA/HLTA, ANTICOLLISION/SELECT (BCC), RATS, ATS (FSC, bit rates, FWT/SFGT), PPS, I/R/S blocks with the inner APDU, Type B REQB/ATQB/ATTRIB, CRC_A/CRC_B |
@@ -260,6 +261,7 @@ public/lib/dec-core.js     ISO 7816-3/-4 core: APDU parsing, status words, ATR, 
 public/lib/trace-log.js    Reader / driver log extraction (channels, card APDUs, TLV values)
 public/lib/masked.js       Hex masked with X: unmasking with length repair, marking decoded fields
 public/lib/dec-emv.js      EMV data elements, bitmaps and commands
+public/lib/dec-c8.js       EMV Contactless Kernel 8 (Book C-8) data objects, kernel detection and commands
 public/lib/dec-gp.js       GlobalPlatform commands and data objects
 public/lib/dec-14443.js    ISO 14443-3/-4 frames and CRCs
 public/lib/dec-8583.js     ISO 8583 messages (MTI, bitmaps, data elements, DE 55 EMV data)

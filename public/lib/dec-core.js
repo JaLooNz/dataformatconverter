@@ -1728,6 +1728,51 @@
       return out;
     }
 
+    // ---- contactless kernel context
+    // Some tags mean different things in different contactless kernels (e.g. AIP '82' or TVR '95' in
+    // Kernel 8). A module lists those under kernelTags[kernelId][tag]. While a decode runs, `kscope`
+    // holds the kernel in effect ({ kernel: '8' } or { kernel: null } = unknown); the kernel comes from
+    // an explicit opts.kernel, else from the modules' detectKernel({ history, command, data }).
+    let kscope = null;
+    function normKernel(k) {
+      if (k == null) return null;
+      const s = String(k).trim().toUpperCase().replace(/^(KERNEL|C-?|K)\s*/, '').replace(/^0+(?=\d)/, '');
+      return s && s !== 'AUTO' ? s : null;
+    }
+    function kernelOf(opts) { return opts && opts.kernel != null ? normKernel(opts.kernel) : null; }
+    function inKernel(k, fn) {
+      const prev = kscope;
+      kscope = { kernel: k || null };
+      try { return fn(); } finally { kscope = prev; }
+    }
+    function detectKernel(info) {
+      for (const m of domain) {
+        if (typeof m.detectKernel !== 'function') continue;
+        let k = null;
+        try { k = normKernel(m.detectKernel(info)); } catch (e) { k = null; }
+        if (k) return k;
+      }
+      return null;
+    }
+    // Kernel for a parsed command: explicit option, the enclosing decode, or detection.
+    function cmdKernel(cmd, data) {
+      if (cmd && cmd.kernelOpt) return cmd.kernelOpt;
+      if (kscope) return kscope.kernel;
+      return detectKernel({ history: cmd && Array.isArray(cmd.history) ? cmd.history : [], command: cmd || null, data: data || null });
+    }
+    // Kernel-specific meanings of `tag` other than the one in effect (only when the kernel is unknown).
+    function kernelAlternatives(tag) {
+      if (kscope && kscope.kernel) return [];
+      const out = [];
+      for (const m of tagOrder) {
+        if (!m.kernelTags) continue;
+        for (const k in m.kernelTags) {
+          if (has(m.kernelTags[k], tag)) out.push({ kernel: k, def: withSource(m.kernelTags[k][tag], m) });
+        }
+      }
+      return out;
+    }
+
     function lookupTag(tag, parentTag) {
       if (tag == null) return null;
       tag = String(tag).toUpperCase();
@@ -1735,7 +1780,14 @@
         const p = String(parentTag).toUpperCase();
         for (const m of tagOrder) {
           const c = m.contextTags && m.contextTags[p];
-          if (c && has(c, tag)) return withSource(c[tag], m);
+          if (c && has(c, tag)) return Object.assign(withSource(c[tag], m), { contextOf: p });
+        }
+      }
+      const k = kscope && kscope.kernel;
+      if (k) {
+        for (const m of tagOrder) {
+          const kt = m.kernelTags && m.kernelTags[k];
+          if (kt && has(kt, tag)) return Object.assign(withSource(kt[tag], m), { kernel: k });
         }
       }
       for (const m of tagOrder) if (m.tags && has(m.tags, tag)) return withSource(m.tags[tag], m);
@@ -1790,6 +1842,8 @@
         case: '1', insName: null, moduleId: null, secureMessaging: false, logicalChannel: 0 };
       // Trace context (previous commands, most recent last); non-enumerable so it is not serialised.
       Object.defineProperty(cmd, 'history', { value: normHistory(opts && opts.history), enumerable: false, writable: true, configurable: true });
+      // Explicit contactless kernel (opts.kernel, e.g. '8' or 'C-8'); non-enumerable like history.
+      Object.defineProperty(cmd, 'kernelOpt', { value: kernelOf(opts), enumerable: false, writable: true, configurable: true });
       if (bytes.length < 4) {
         cmd.error = 'Command APDU too short (' + bytes.length + ' bytes, at least 4 required)';
         cmd.case = null;
@@ -1855,7 +1909,7 @@
     }
 
     function ctxFor(cmd) {
-      return cmd ? Object.assign({}, baseCtx, { command: cmd, history: Array.isArray(cmd.history) ? cmd.history : [] }) : baseCtx;
+      return cmd ? Object.assign({}, baseCtx, { command: cmd, history: Array.isArray(cmd.history) ? cmd.history : [], kernel: cmdKernel(cmd) }) : baseCtx;
     }
 
     function insField(cmd, matches) {
@@ -1897,6 +1951,10 @@
       let bytes;
       try { bytes = toBytes(input); } catch (e) { return errField('Command APDU', e.message); }
       const cmd = parseCommand(bytes, opts);
+      return inKernel(cmdKernel(cmd), function () { return decodeParsedCommand(bytes, cmd); });
+    }
+
+    function decodeParsedCommand(bytes, cmd) {
       const root = U.field('Command APDU', bytes, cmd.insName || 'Unknown instruction', { children: [] });
       if (bytes.length < 4) {
         root.severity = 'error';
@@ -2015,12 +2073,17 @@
       return U.field('Response data', data, U.isPrintable(data) ? '"' + a + '"' : data.length + ' bytes', { note: U.isPrintable(data) ? undefined : 'ASCII: ' + a });
     }
 
-    function decodeResponse(input, cmdIn) {
+    function decodeResponse(input, cmdIn, opts) {
       let bytes;
       try { bytes = toBytes(input); } catch (e) { return errField('Response APDU', e.message); }
       let cmd = null;
       try { cmd = asCmd(cmdIn); } catch (e) { cmd = null; }
       if (cmd && cmd.bytes && cmd.bytes.length < 4) cmd = null;
+      const k = kernelOf(opts) || (kscope ? kscope.kernel : cmdKernel(cmd, bytes.length > 2 ? bytes.subarray(0, bytes.length - 2) : null));
+      return inKernel(k, function () { return decodeResponseFor(bytes, cmd); });
+    }
+
+    function decodeResponseFor(bytes, cmd) {
       const root = U.field('Response APDU', bytes, null, { children: [] });
       if (bytes.length < 2) {
         root.severity = 'error';
@@ -2117,6 +2180,19 @@
           f.value = '"' + U.ascii(value) + '"';
         }
       }
+      if (def && !def.contextOf) {
+        kernelAlternatives(tag).forEach(function (a) {
+          if (a.def.name === def.name && a.def.moduleId === def.moduleId) return;
+          let v = '';
+          if (!constructed && typeof a.def.decode === 'function') {
+            try {
+              const r = inKernel(a.kernel, function () { return a.def.decode(value, baseCtx); });
+              if (r && r.value) v = String(r.value);
+            } catch (e) { v = ''; }
+          }
+          appendNote(f, 'In Kernel ' + a.kernel + ': ' + a.def.name + (v ? ' = ' + v : '') + (a.def.source ? ' (' + a.def.source + ')' : '') + '.');
+        });
+      }
       if (!def) {
         const cls = node && node.tagClass ? node.tagClass : ['universal', 'application', 'context', 'private'][first >> 6];
         appendNote(f, cls + ' class, ' + (constructed ? 'constructed' : 'primitive'));
@@ -2129,9 +2205,18 @@
       return f;
     }
 
-    function describeTlv(input, parentTag) {
+    // opts.kernel: decode with this contactless kernel's meanings ('8', 'C-8', '2', ...; 'auto' = detect).
+    function describeTlv(input, parentTag, opts) {
       let bytes;
       try { bytes = toBytes(input); } catch (e) { return [errField('TLV error', e.message)]; }
+      const k = kernelOf(opts);
+      if (k || !kscope) {
+        return inKernel(k || detectKernel({ history: [], command: null, data: bytes }), function () { return describeTlvBytes(bytes, parentTag); });
+      }
+      return describeTlvBytes(bytes, parentTag);
+    }
+
+    function describeTlvBytes(bytes, parentTag) {
       let nodes;
       let topError = null;
       try { nodes = Codec.decodeTlv(bytes); } catch (e) {
@@ -2147,8 +2232,12 @@
       return out;
     }
 
-    function describeElement(tag, value, parentTag) {
-      try { return elementField(tag, toBytes(value), parentTag, null); } catch (e) { return errField('Data element ' + tag, 'Decoder error: ' + e.message); }
+    function describeElement(tag, value, parentTag, opts) {
+      try {
+        const k = kernelOf(opts);
+        if (k) return inKernel(k, function () { return elementField(tag, toBytes(value), parentTag, null); });
+        return elementField(tag, toBytes(value), parentTag, null);
+      } catch (e) { return errField('Data element ' + tag, 'Decoder error: ' + e.message); }
     }
 
     // ---- named decoders
@@ -2392,7 +2481,7 @@
           if (isEntries && pending) noResponse(pending, 'The next card entry is another command');
           n++;
           const b = bytesOf(e, 'command');
-          const opts2 = { history: history.slice(-HISTORY_MAX) };
+          const opts2 = { history: history.slice(-HISTORY_MAX), kernel: o.kernel };
           const cmd = parseCommand(b, opts2);
           const f = decodeCommand(b, opts2);
           history.push(cmd);
@@ -2405,7 +2494,9 @@
         } else {
           const b = bytesOf(e, 'response');
           const ctxCmd = pending ? pending.ctxCmd : null;
-          const f = decodeResponse(b, ctxCmd);
+          const f = decodeResponse(b, ctxCmd, { kernel: o.kernel });
+          // Keep the response on the history entry (non-enumerable) for later kernel detection / match().
+          if (pending) Object.defineProperty(pending.cmd, 'response', { value: b, enumerable: false, writable: true, configurable: true });
           const swF = f.children && f.children[f.children.length - 1];
           const swText = b.length >= 2 ? H(b[b.length - 2]) + H(b[b.length - 1]) + ' ' + (swF && swF.value ? swF.value : '') : 'invalid';
           f.name = (pending ? 'Response ' + pending.n : 'Response (no command)') + ': ' + swText;
@@ -2462,6 +2553,7 @@
 
     const baseCtx = {
       Codec: Codec, U: U,
+      get kernel() { return kscope ? kscope.kernel : null; },
       describeTlv: describeTlv,
       lookupTag: lookupTag,
       describeElement: describeElement,
@@ -2482,7 +2574,13 @@
       decodeCommand: safe(decodeCommand, 'Command APDU'),
       decodeResponse: safe(decodeResponse, 'Response APDU'),
       decodeTrace: function (t, o) { try { return decodeTrace(t, o); } catch (e) { return [errField('Trace', 'Internal decoder error: ' + e.message)]; } },
-      describeTlv: function (b, p) { try { return describeTlv(b, p); } catch (e) { return [errField('TLV', 'Internal decoder error: ' + e.message)]; } },
+      describeTlv: function (b, p, o) { try { return describeTlv(b, p, o); } catch (e) { return [errField('TLV', 'Internal decoder error: ' + e.message)]; } },
+      // The contactless kernel detected for a TLV string or a parsed command (with history), or null.
+      detectKernel: function (info) {
+        const i = Object.assign({ history: [], command: null, data: null }, info || {});
+        try { if (i.data != null) i.data = toBytes(i.data); if (i.command) i.command = asCmd(i.command); } catch (e) { return null; }
+        return detectKernel(i);
+      },
       describeElement: describeElement,
       lookupTag: lookupTag,
       decodeAs: decodeAs,
