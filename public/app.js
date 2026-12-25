@@ -279,6 +279,192 @@
     $('hexEditor').focus();
   });
 
+
+  // ---------- APDU / card data ----------
+  const decoder = (typeof Decoder !== 'undefined') ? Decoder.create(self.DecoderModules || []) : null;
+
+  const APDU_EXAMPLES = [
+    ['EMV contactless trace (PPSE, SELECT, GPO, GENERATE AC)', 'trace',
+      '> 00A404000E325041592E5359532E444446303100\n' +
+      '< 6F2F840E325041592E5359532E4444463031A51DBF0C1A61184F07A0000000031010500A56495341204445424954870101 9000\n' +
+      '> 00A4040007A000000003101000\n' +
+      '< 6F328407A0000000031010A527500A564953412044454249548701019F38159F66049F02069F1A0295055F2A029A039C019F3704 9000\n' +
+      '> 80A800001D831B36000000000000001000070200000000000702241225001234567800\n' +
+      '< 800E1980080101001001020118010200 9000\n' +
+      '> 80AE80001D000000001000000000000000070200000000000702241225001234567800\n' +
+      '< 80128000123456789ABCDEF01206010A03A00000 9000'],
+    ['SELECT PPSE command', 'command', '00A404000E325041592E5359532E444446303100'],
+    ['GlobalPlatform secure channel (INITIALIZE UPDATE, EXTERNAL AUTHENTICATE)', 'trace',
+      '> 80500000081122334455667788 00\n' +
+      '< 00001234567890ABCDEF 2002 0001 A1B2C3D4E5F6 0102030405060708 9000\n' +
+      '> 848201001011223344556677888877665544332211\n' +
+      '< 9000'],
+    ['GlobalPlatform GET STATUS (applications)', 'trace',
+      '> 80F24002024F0000\n< E3124F07A0000000620001 9F700107C5030000 00 9000'],
+    ['ATR (contact card)', 'atr', '3B8F8001804F0CA000000306030001000000006A'],
+    ['ATS (ISO 14443-4)', 'iso14443:ats', '067577810280'],
+    ['ISO 14443-4 I-block with CRC_A', 'iso14443:block', '0200A4040007A000000003101000563F'],
+    ['ATQA', 'iso14443:atqa', '4400'],
+    ['SAK', 'iso14443:sak', '20'],
+    ['TVR data element (tag 95)', 'element', '0000048000', '95'],
+    ['CVM List (tag 8E)', 'element', '000000000000000042031E031F00', '8E'],
+    ['Terminal Capabilities (tag 9F33)', 'element', 'E0F8C8', '9F33'],
+    ['Track 2 Equivalent Data (tag 57)', 'element', '4761739001010010D22122011143804400000F', '57'],
+    ['ISO 8583 bitmap', 'emv:iso8583-bitmap', '7234054128C28805'],
+    ['Response with status word only', 'response', '63C2'],
+  ];
+
+  function initApdu() {
+    if (!decoder) return;
+    const sel = $('apduMode');
+    const opts = [['auto', 'Auto-detect'], ['trace', 'Trace (> command / < response lines)'], ['element', 'Data element (tag + value)']];
+    for (const d of decoder.listDecoders()) {
+      if (d.id === 'auto') continue;
+      opts.push([d.module && d.module !== 'core' && d.id.indexOf(':') === -1 ? d.module + ':' + d.id : d.id, d.name || d.id]);
+    }
+    for (const [v, t] of opts) {
+      const o = document.createElement('option');
+      o.value = v;
+      o.textContent = t;
+      sel.appendChild(o);
+    }
+    APDU_EXAMPLES.forEach((ex, i) => {
+      const o = document.createElement('option');
+      o.value = String(i);
+      o.textContent = ex[0];
+      $('apduExample').appendChild(o);
+    });
+  }
+
+  function setApduMode(mode) {
+    const sel = $('apduMode');
+    if ([...sel.options].some((o) => o.value === mode)) sel.value = mode;
+    else {
+      // decoder ids may be listed without a module prefix
+      const short = mode.split(':').pop();
+      const m = [...sel.options].find((o) => o.value === short || o.value.endsWith(':' + short));
+      if (m) sel.value = m.value;
+    }
+    $('apduTagWrap').hidden = sel.value !== 'element';
+  }
+
+  function textOf(input) {
+    // Strip whitespace; accept hex or base64 for byte-based modes
+    const fmt = Codec.detectFormat(input);
+    return Codec.toBytes(input, fmt === 'binary' || fmt === 'base64' ? fmt : 'hex');
+  }
+
+  function runApdu() {
+    const out = $('apduOut');
+    out.innerHTML = '';
+    if (!decoder) { out.textContent = 'Decoder failed to load.'; return; }
+    const mode = $('apduMode').value;
+    const input = $('apduInput').value.trim();
+    if (!input) return status('Nothing to decode', true);
+    try {
+      let fields;
+      if (mode === 'trace') {
+        fields = decoder.decodeTrace(input);
+      } else if (mode === 'element') {
+        const tag = Codec.cleanHex($('apduTag').value).toUpperCase();
+        if (!tag) throw new Error('Enter the tag of the data element');
+        fields = [decoder.describeElement(tag, textOf(input))];
+      } else if (mode === 'auto' && /^\s*(>|<|-?>|<-?|c-?apdu|r-?apdu|tx|rx|cmd|rsp|command|response)/im.test(input) && input.split(/\n/).length > 1) {
+        fields = decoder.decodeTrace(input);
+      } else {
+        const bytes = textOf(input);
+        fields = [mode === 'auto' ? decoder.decodeAuto(bytes) : decoder.decodeAs(mode, bytes)];
+      }
+      out.appendChild(renderFields(fields, 0));
+      status('Decoded');
+    } catch (e) {
+      const p = document.createElement('p');
+      p.className = 'error-text';
+      p.textContent = e.message;
+      out.appendChild(p);
+      status(e.message, true);
+    }
+  }
+
+  // Render the decoder Field model as a collapsible tree (DOM only, no innerHTML).
+  function renderFields(fields, depth) {
+    const ul = document.createElement('ul');
+    for (const f of fields || []) ul.appendChild(renderField(f, depth));
+    return ul;
+  }
+
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = text;
+    return e;
+  }
+
+  function renderField(f, depth) {
+    const li = el('li', f.severity ? 'sev-' + f.severity : '');
+    const hasKids = (f.children && f.children.length) || (f.bits && f.bits.length);
+    const head = el('div', 'fnode');
+    head.appendChild(el('span', 'fname', f.name));
+    if (f.tag) head.appendChild(el('span', 'ftag', f.tag));
+    if (f.value) head.appendChild(el('span', 'fval', f.value));
+    if (f.hex && f.hex !== f.value) head.appendChild(el('code', 'fhex', f.hex.length > 96 ? f.hex.slice(0, 96) + '… (' + f.hex.length / 2 + ' bytes)' : f.hex));
+    let container = li;
+    if (hasKids) {
+      const det = el('details');
+      det.open = depth < 4;
+      const sum = el('summary');
+      sum.appendChild(head);
+      det.appendChild(sum);
+      li.appendChild(det);
+      container = det;
+    } else {
+      li.appendChild(head);
+    }
+    if (f.note) container.appendChild(el('div', 'fnote', f.note));
+    if (f.bits && f.bits.length) container.appendChild(renderBits(f.bits));
+    if (f.children && f.children.length) container.appendChild(renderFields(f.children, depth + 1));
+    return li;
+  }
+
+  function renderBits(bits) {
+    const all = $('apduAllBits').checked;
+    const t = el('table', 'bits');
+    let lastByte = 0;
+    for (const b of bits) {
+      const single = b.mask && (b.mask & (b.mask - 1)) === 0;
+      const show = all || (b.rfu ? b.value !== 0 : (b.set || !single));
+      if (!show) continue;
+      const tr = el('tr', (b.set ? 'on' : 'off') + (b.rfu ? ' rfu' : '') + (b.rfu && b.value ? ' warn' : ''));
+      tr.appendChild(el('td', 'bbyte', b.byte !== lastByte ? 'Byte ' + b.byte : ''));
+      lastByte = b.byte;
+      tr.appendChild(el('td', 'bpat', b.pattern));
+      tr.appendChild(el('td', 'btext', b.text || (b.rfu ? 'RFU' : '')));
+      t.appendChild(tr);
+    }
+    return t;
+  }
+
+  if (decoder) {
+    initApdu();
+    $('apduMode').addEventListener('change', () => setApduMode($('apduMode').value));
+    $('apduDecodeBtn').addEventListener('click', runApdu);
+    $('apduAllBits').addEventListener('change', () => { if ($('apduOut').childNodes.length) runApdu(); });
+    $('apduInput').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) runApdu(); });
+    $('apduExample').addEventListener('change', (e) => {
+      const ex = APDU_EXAMPLES[parseInt(e.target.value, 10)];
+      if (!ex) return;
+      setApduMode(ex[1]);
+      $('apduInput').value = ex[2];
+      if (ex[3]) $('apduTag').value = ex[3];
+      e.target.value = '';
+      runApdu();
+    });
+    $('apduFromInput').addEventListener('click', () => {
+      $('apduInput').value = Codec.bytesToHex(bytes);
+      runApdu();
+    });
+  }
+
   // ---------- TLV ----------
   let lastTlv = null;
 
@@ -318,7 +504,8 @@
       if (used !== 'hex' && used !== 'base64' && used !== 'binary') throw new Error('TLV input must be hex, Base64 or binary');
       const b = Codec.toBytes(input, used);
       lastTlv = Codec.decodeTlv(b, { skipPadding: $('tlvSkipPad').checked });
-      out.appendChild(renderTlvNodes(lastTlv));
+      if (decoder && $('tlvNamed').checked) out.appendChild(renderFields(decoder.describeTlv(b), 0));
+      else out.appendChild(renderTlvNodes(lastTlv));
       status('Decoded ' + lastTlv.length + ' top-level TLV object(s)');
     } catch (e) {
       lastTlv = null;

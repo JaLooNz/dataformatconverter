@@ -13,6 +13,7 @@
     <nav class="tabs" role="tablist">
       <button class="tab active" data-tab="convert" role="tab">Convert</button>
       <button class="tab" data-tab="hexeditor" role="tab">Hex editor</button>
+      <button class="tab" data-tab="apdu" role="tab">APDU / Card</button>
       <button class="tab" data-tab="tlv" role="tab">TLV</button>
       <button class="tab" data-tab="json" role="tab">JSON</button>
       <button class="tab" data-tab="download" role="tab">Download</button>
@@ -87,6 +88,27 @@
       <div id="hexEditor" class="hex-editor" tabindex="0"></div>
     </section>
 
+    <!-- APDU / card data -->
+    <section id="tab-apdu" class="panel">
+      <div class="row">
+        <label>Decode as
+          <select id="apduMode"></select>
+        </label>
+        <label id="apduTagWrap" hidden>Tag <input id="apduTag" class="small" placeholder="95"></label>
+        <button id="apduDecodeBtn" class="primary">Decode</button>
+        <label>Example
+          <select id="apduExample">
+            <option value="">Choose...</option>
+          </select>
+        </label>
+        <button id="apduFromInput">Use Convert input</button>
+        <label class="muted"><input type="checkbox" id="apduAllBits"> show unset bits</label>
+      </div>
+      <textarea id="apduInput" spellcheck="false" placeholder="Paste a command or response APDU, a trace (lines starting with &gt; and &lt;), TLV, an ATR, ATS, ATQA/SAK, an ISO 14443 frame or a data element value"></textarea>
+      <p class="muted">Decodes ISO/IEC 7816-3/-4, ISO/IEC 14443-3/-4, GlobalPlatform and EMV (contact and contactless) structures, with tag names and bitmaps. Ctrl+Enter decodes.</p>
+      <div id="apduOut" class="field-tree"></div>
+    </section>
+
     <!-- TLV -->
     <section id="tab-tlv" class="panel">
       <div class="split">
@@ -100,6 +122,7 @@
               <option value="binary">Binary</option>
             </select>
             <label class="muted"><input type="checkbox" id="tlvSkipPad" checked> skip 00/FF padding</label>
+            <label class="muted"><input type="checkbox" id="tlvNamed" checked> name and interpret tags</label>
             <button id="tlvDecodeBtn" class="primary">Decode</button>
             <button id="tlvFromInput">Use Convert input</button>
           </div>
@@ -169,6 +192,11 @@ curl -X POST http://localhost:8080/api/download \
   </main>
 
   <script src="lib/codec.js"></script>
+  <script src="lib/decode-util.js"></script>
+  <script src="lib/dec-emv.js"></script>
+  <script src="lib/dec-gp.js"></script>
+  <script src="lib/dec-14443.js"></script>
+  <script src="lib/dec-core.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

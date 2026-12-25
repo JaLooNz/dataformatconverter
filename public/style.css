@@ -112,3 +112,36 @@ pre { background: var(--panel); border: 1px solid var(--border); border-radius: 
 .tlv-node.constructed .tlv-tag::before { content: "▸ "; }
 .tlv-len { font-family: var(--mono); font-size: 12px; }
 .tlv-val { padding-left: 14px; word-break: break-all; }
+
+/* Decoded field tree (APDU / card data, named TLV) */
+.field-tree, .tlv-tree { margin-top: 10px; font-size: 13px; }
+.field-tree ul, .tlv-tree ul { list-style: none; margin: 0; padding-left: 18px; border-left: 1px dashed var(--border); }
+.field-tree > ul, .tlv-tree > ul { padding-left: 0; border-left: none; }
+.field-tree li, .tlv-tree li { margin: 3px 0; }
+.field-tree summary, .tlv-tree summary { cursor: pointer; list-style-position: outside; }
+.fnode { display: inline-flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.fname { font-weight: 600; }
+.ftag { font-family: var(--mono); font-weight: 700; color: var(--accent); }
+.fval { color: var(--text); }
+.fhex { color: var(--muted); word-break: break-all; }
+.fnote { color: var(--muted); font-size: 12px; padding-left: 2px; }
+.sev-warn > .fnode .fname, .sev-warn > details > summary .fname { color: #b45309; }
+.sev-error > .fnode .fname, .sev-error > details > summary .fname { color: var(--error); }
+.sev-error > .fnote, .sev-error > details > .fnote { color: var(--error); }
+table.bits { border-collapse: collapse; margin: 4px 0 6px; font-size: 12px; }
+table.bits td { padding: 1px 10px 1px 0; vertical-align: top; }
+table.bits .bbyte { color: var(--muted); white-space: nowrap; }
+table.bits .bpat { font-family: var(--mono); white-space: pre; }
+table.bits tr.on .btext { font-weight: 600; }
+table.bits tr.off { color: var(--muted); }
+table.bits tr.warn .btext { color: #b45309; }
+#apduInput { min-height: 140px; }
+[hidden] { display: none !important; }
+select { max-width: 100%; }
+@media (max-width: 480px) {
+  main { padding: 12px 10px 40px; }
+  header { padding: 10px 10px 0; }
+  .outputs, .split { grid-template-columns: 1fr; }
+}
+.row label { max-width: 100%; min-width: 0; }
+.row label select { min-width: 0; flex: 1 1 auto; }
