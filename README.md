@@ -156,7 +156,7 @@ Tags: `latest` (default branch), `sha-<commit>`, and `1.2.3` / `1.2` for `v1.2.3
 
 ## Releases
 
-Releases are named by date, `yy.mm.dd`, and listed in [CHANGELOG.md](CHANGELOG.md). Every push to `main` that passes the pipeline publishes the image as `latest` and as that day's date tag (for example `26.12.25`), plus `sha-<commit>`. The pipeline then creates the git tag and the GitHub Release of the same name, with the changelog section and an SPDX SBOM. Later releases on the same day get a suffix (`26.12.25.1`, `26.12.25.2`, ...), so a published tag never moves. Every published image carries SBOM and SLSA provenance attestations:
+Releases are named by date, `yy.mm.dd`, and listed in [CHANGELOG.md](CHANGELOG.md). Every push to `main` that passes the pipeline publishes the image as `latest` and as that day's date tag (for example `26.12.25`), plus `sha-<commit>`. The pipeline then creates the git tag and the GitHub Release of the same name, with the changelog section and an SPDX SBOM. A later release on the same day replaces that day's release: the tag, the GitHub Release and the date image tag all move to the newer commit. Earlier days are never changed. Every published image carries SBOM and SLSA provenance attestations:
 
 ```sh
 docker pull ghcr.io/jaloonz/dataformatconverter:26.12.25
