@@ -1,6 +1,6 @@
 {
   "name": "dataformatconverter",
-  "version": "1.0.0",
+  "version": "26.12.25",
   "private": true,
   "description": "Data format converter via web based applications that can be deployed via local containers, totally offline.",
   "main": "server.js",

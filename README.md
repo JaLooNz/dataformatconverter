@@ -156,11 +156,12 @@ Tags: `latest` (default branch), `sha-<commit>`, and `1.2.3` / `1.2` for `v1.2.3
 
 ## Releases
 
-Versions are listed in [CHANGELOG.md](CHANGELOG.md). Pushing a tag such as `v1.0.0` runs the full pipeline, publishes the image as `1.0.0` and `1.0` (plus `latest` from `main`), and creates a GitHub Release with the changelog section and an SPDX SBOM. Every published image carries SBOM and SLSA provenance attestations:
+Releases are named by date, `yy.mm.dd`, and listed in [CHANGELOG.md](CHANGELOG.md). Every push to `main` that passes the pipeline publishes the image as `latest` and as that day's date tag (for example `26.12.25`), plus `sha-<commit>`. It then creates or updates the GitHub Release of the same name with the changelog section and an SPDX SBOM. A second build on the same day moves that day's tag and release to the newer commit. Every published image carries SBOM and SLSA provenance attestations:
 
 ```sh
-docker buildx imagetools inspect ghcr.io/jaloonz/dataformatconverter:1.0.0 --format '{{ json .SBOM }}'
-docker buildx imagetools inspect ghcr.io/jaloonz/dataformatconverter:1.0.0 --format '{{ json .Provenance }}'
+docker pull ghcr.io/jaloonz/dataformatconverter:26.12.25
+docker buildx imagetools inspect ghcr.io/jaloonz/dataformatconverter:26.12.25 --format '{{ json .SBOM }}'
+docker buildx imagetools inspect ghcr.io/jaloonz/dataformatconverter:26.12.25 --format '{{ json .Provenance }}'
 ```
 
 ## Security

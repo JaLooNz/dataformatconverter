@@ -3,7 +3,7 @@ name: Test and publish image
 on:
   push:
     branches: [main]
-    tags: ['v*.*.*']
+    tags: ['[0-9][0-9].[0-9][0-9].[0-9][0-9]']
   pull_request:
   workflow_dispatch:
 
@@ -51,6 +51,8 @@ jobs:
 
   image:
     needs: [test, e2e]
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -58,6 +60,18 @@ jobs:
       security-events: write
     steps:
       - uses: actions/checkout@v4
+
+      - name: Work out release version (yy.mm.dd)
+        id: version
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            version="${GITHUB_REF_NAME}"
+          else
+            # Releases are named by build date in the project's time zone.
+            version="$(TZ=Asia/Singapore date +%y.%m.%d)"
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "Release version: ${version}"
 
       - name: Work out image names
         id: names
@@ -87,10 +101,9 @@ jobs:
         with:
           images: ${{ steps.names.outputs.images }}
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=latest,enable=${{ github.event_name != 'pull_request' }}
+            type=raw,value=${{ steps.version.outputs.version }},enable=${{ github.event_name != 'pull_request' }}
             type=sha,prefix=sha-
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
             type=ref,event=pr
           labels: |
             org.opencontainers.image.title=Data Format Converter
@@ -178,41 +191,41 @@ jobs:
           readme-filepath: ./README.md
 
   release:
-    # On a version tag, publish a GitHub Release with the changelog section and an SBOM.
-    if: startsWith(github.ref, 'refs/tags/v')
+    # After images are published from main (or a date tag), create or update the GitHub
+    # Release named yy.mm.dd with the top CHANGELOG.md section and an SPDX SBOM.
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')
     needs: image
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      VERSION: ${{ needs.image.outputs.version }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Extract release notes from CHANGELOG.md
-        env:
-          TAG: ${{ github.ref_name }}
+      - name: Release notes from CHANGELOG.md
         run: |
-          ver="${TAG#v}"
-          awk -v ver="$ver" '
-            /^## / { if (found) exit; if (index($0, "[" ver "]")) { found=1; next } }
+          # Use the section for this version, otherwise the newest section.
+          awk -v ver="$VERSION" '
+            /^## \[/ { n++; if (found) exit; if (index($0, "[" ver "]")) { found=1; next } }
             found { print }
           ' CHANGELOG.md > release-notes.md
-          if [ ! -s release-notes.md ]; then echo "No CHANGELOG.md section for ${ver}"; exit 1; fi
+          if [ ! -s release-notes.md ]; then
+            awk '/^## \[/ { n++; if (n==2) exit; next } n==1 { print }' CHANGELOG.md > release-notes.md
+          fi
           owner="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          echo "IMAGE_REF=ghcr.io/${owner}/${IMAGE_NAME}:${VERSION}" >> "$GITHUB_ENV"
           {
             echo
             echo "### Image"
             echo
             echo '```'
-            echo "docker pull ghcr.io/${owner}/${IMAGE_NAME}:${ver}"
+            echo "docker pull ghcr.io/${owner}/${IMAGE_NAME}:${VERSION}"
+            echo "docker pull ghcr.io/${owner}/${IMAGE_NAME}:latest"
             echo '```'
             echo
-            echo "Multi-arch (linux/amd64, linux/arm64), with SBOM and SLSA provenance attestations attached to the image."
+            echo "Commit ${GITHUB_SHA}. Multi-arch (linux/amd64, linux/arm64), with SBOM and SLSA provenance attestations attached to the image."
           } >> release-notes.md
-
-      - name: Generate SBOM for the release
-        run: |
-          owner="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
-          echo "IMAGE_REF=ghcr.io/${owner}/${IMAGE_NAME}:${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
 
       - name: SBOM (SPDX JSON)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -225,16 +238,18 @@ jobs:
           TRIVY_USERNAME: ${{ github.actor }}
           TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Create GitHub Release
+      - name: Create or update the GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
         run: |
-          # The release may already exist if it was drafted in the GitHub UI, which also creates the tag.
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --notes-file release-notes.md
-            gh release upload "$TAG" dataformatconverter-sbom.spdx.json --clobber
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            # A later build on the same day: move the tag to this commit and refresh the release.
+            if [ "${GITHUB_REF_TYPE}" != "tag" ]; then
+              gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/${VERSION}" -f sha="${GITHUB_SHA}" -F force=true
+            fi
+            gh release edit "$VERSION" --notes-file release-notes.md --latest
+            gh release upload "$VERSION" dataformatconverter-sbom.spdx.json --clobber
           else
-            gh release create "$TAG" --title "$TAG" --notes-file release-notes.md --verify-tag \
-              dataformatconverter-sbom.spdx.json
+            gh release create "$VERSION" --title "$VERSION" --target "${GITHUB_SHA}" \
+              --notes-file release-notes.md --latest dataformatconverter-sbom.spdx.json
           fi

@@ -1,8 +1,8 @@
 # Changelog
 
-All notable changes to this project are recorded here. Versions follow [Semantic Versioning](https://semver.org/). Pushing a tag `vX.Y.Z` publishes images tagged `X.Y.Z` and `X.Y`, and a GitHub Release with the matching section below.
+All notable changes to this project are recorded here. Releases are named by build date as `yy.mm.dd` (Asia/Singapore time). Every push to `main` publishes images tagged with that date and `latest`, and creates or updates the GitHub Release of the same name with the newest section below.
 
-## [1.0.0] - 2026-12-25
+## [26.12.25] - 2026-12-25
 
 First versioned release. Everything runs in the browser; the server only serves the page and the optional download endpoint.
 
