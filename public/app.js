@@ -72,12 +72,33 @@
     }
     if (source !== 'editor') clearHistory();
     if (activeTab() === 'convert') showConvert();
+    for (const cb of [...bufferListeners]) {
+      try { cb(bytes, source); } catch (e) { console.error(e); }
+    }
   }
 
   function setBytes(b, source) {
     bytes = b;
     bufferChanged(source || 'input');
   }
+
+  // Shared buffer for other tabs / modules (e.g. structure.js).
+  const bufferListeners = new Set();
+  window.AppBuffer = {
+    get: () => bytes,
+    // Same path as a file load or TLV encode: views are marked dirty and the Convert input
+    // is rewritten from the buffer (when small) the next time it is shown.
+    set(u8, source) {
+      if (!(u8 instanceof Uint8Array)) u8 = new Uint8Array(u8 || 0);
+      setBytes(u8, source && source !== 'input' ? source : 'external');
+      if (activeTab() === 'hexeditor') select(0, true);
+    },
+    onChange(cb) {
+      if (typeof cb !== 'function') return () => {};
+      bufferListeners.add(cb);
+      return () => bufferListeners.delete(cb);
+    },
+  };
 
   function setInputNote(text) {
     $('inputNote').textContent = text;
@@ -706,9 +727,8 @@
   }
 
   function runApdu() {
-    const out = $('apduOut');
-    out.innerHTML = '';
-    if (!decoder) { out.textContent = 'Decoder failed to load.'; return; }
+    apduView.clear();
+    if (!decoder) { apduView.error('Decoder failed to load.'); return; }
     const mode = $('apduMode').value;
     const input = $('apduInput').value.trim();
     if (!input) return status('Nothing to decode', true);
@@ -726,22 +746,17 @@
         const bytes = textOf(input);
         fields = [mode === 'auto' ? decoder.decodeAuto(bytes) : decoder.decodeAs(mode, bytes)];
       }
-      out.appendChild(renderFields(fields, 0));
+      const isTrace = fields.length > 1;
+      let inputHex = '';
+      if (!isTrace && mode !== 'element') {
+        try { inputHex = Codec.bytesToHex(textOf(input)); } catch (e) { inputHex = ''; }
+      }
+      apduView.show(fields, fields.map((f) => rootBytes(f, inputHex)), { separateRoots: isTrace, showUnsetBits: $('apduAllBits').checked });
       status('Decoded');
     } catch (e) {
-      const p = document.createElement('p');
-      p.className = 'error-text';
-      p.textContent = e.message;
-      out.appendChild(p);
+      apduView.error(e.message);
       status(e.message, true);
     }
-  }
-
-  // Render the decoder Field model as a collapsible tree (DOM only, no innerHTML).
-  function renderFields(fields, depth) {
-    const ul = document.createElement('ul');
-    for (const f of fields || []) ul.appendChild(renderField(f, depth));
-    return ul;
   }
 
   function el(tag, cls, text) {
@@ -751,49 +766,174 @@
     return e;
   }
 
-  function renderField(f, depth) {
-    const li = el('li', f.severity ? 'sev-' + f.severity : '');
-    const hasKids = (f.children && f.children.length) || (f.bits && f.bits.length);
-    const head = el('div', 'fnode');
-    head.appendChild(el('span', 'fname', f.name));
-    if (f.tag) head.appendChild(el('span', 'ftag', f.tag));
-    if (f.value) head.appendChild(el('span', 'fval', f.value));
-    if (f.hex && f.hex !== f.value) head.appendChild(el('code', 'fhex', f.hex.length > 96 ? f.hex.slice(0, 96) + '… (' + f.hex.length / 2 + ' bytes)' : f.hex));
-    let container = li;
-    if (hasKids) {
-      const det = el('details');
-      det.open = depth < 4;
-      const sum = el('summary');
-      sum.appendChild(head);
-      det.appendChild(sum);
-      li.appendChild(det);
-      container = det;
-    } else {
-      li.appendChild(head);
+  // ---------- Decoded tree + hex pane (APDU and TLV tabs) ----------
+  const hasViews = typeof FieldTree !== 'undefined' && typeof HexView !== 'undefined' && typeof FieldOffsets !== 'undefined';
+
+  // Bytes of one top-level decoded field, annotating the tree with byte offsets.
+  function rootBytes(f, fallbackHex) {
+    if (!hasViews || !f) return new Uint8Array(0);
+    if (typeof f.hex === 'string' && f.hex.length && /^[0-9A-Fa-f]*$/.test(f.hex) && f.hex.length % 2 === 0) {
+      FieldOffsets.annotate(f, 0);
+      return Codec.hexToBytes(f.hex);
     }
-    if (f.note) container.appendChild(el('div', 'fnote', f.note));
-    if (f.bits && f.bits.length) container.appendChild(renderBits(f.bits));
-    if (f.children && f.children.length) container.appendChild(renderFields(f.children, depth + 1));
-    return li;
+    if (fallbackHex) {
+      FieldOffsets.annotateList([f], fallbackHex, 0);
+      return Codec.hexToBytes(fallbackHex);
+    }
+    return new Uint8Array(0);
   }
 
-  function renderBits(bits) {
-    const all = $('apduAllBits').checked;
-    const t = el('table', 'bits');
-    let lastByte = 0;
-    for (const b of bits) {
-      const single = b.mask && (b.mask & (b.mask - 1)) === 0;
-      const show = all || (b.rfu ? b.value !== 0 : (b.set || !single));
-      if (!show) continue;
-      const tr = el('tr', (b.set ? 'on' : 'off') + (b.rfu ? ' rfu' : '') + (b.rfu && b.value ? ' warn' : ''));
-      tr.appendChild(el('td', 'bbyte', b.byte !== lastByte ? 'Byte ' + b.byte : ''));
-      lastByte = b.byte;
-      tr.appendChild(el('td', 'bpat', b.pattern));
-      tr.appendChild(el('td', 'btext', b.text || (b.rfu ? 'RFU' : '')));
-      t.appendChild(tr);
+  const posOf = (f) => (f && typeof f.offset === 'number' && typeof f.length === 'number' ? f : null);
+  const fieldLabel = (f) => f.name + (f.tag && f.name.indexOf(f.tag) === -1 ? ' (' + f.tag + ')' : '');
+  const hexOff = (n) => '0x' + n.toString(16).toUpperCase();
+
+  function createDecodeView(ids) {
+    const view = $(ids.view);
+    const treeEl = $(ids.tree);
+    const pane = $(ids.pane);
+    const cap = $(ids.caption);
+    const line = $(ids.status);
+    const toggle = $(ids.toggle);
+    let hv = null;
+    let tree = null;
+    let roots = []; // [{ field, bytes }]
+    let cur = -1; // index into roots shown in the hex pane
+    let sep = false;
+    let selLine = '';
+
+    function setLine(t) { line.textContent = t; }
+    function ensureHex() {
+      if (hv || !hasViews) return;
+      hv = HexView.create($(ids.hex), { label: ids.label, onHover: onHexHover, onSelect: onHexSelect });
     }
-    return t;
+    function rootIndexOf(field) {
+      if (!sep) return 0;
+      const p = tree ? tree.pathOf(field) : [];
+      return roots.findIndex((r) => r.field === p[0]);
+    }
+    function showRoot(i) {
+      if (i === cur || !roots[i]) return;
+      cur = i;
+      hv.setBytes(roots[i].bytes);
+      const n = roots[i].bytes.length;
+      cap.textContent = (sep ? roots[i].field.name + ' — ' : '') + plural(n, 'byte');
+    }
+    // Range list for a path: deepest field gets `main`, ancestors (except a root covering everything) `anc`.
+    function ranges(path, main, anc) {
+      const out = [{ cls: main, start: 0, end: 0 }, { cls: anc, start: 0, end: 0 }];
+      const last = posOf(path[path.length - 1]);
+      if (last) out.push({ cls: main, start: last.offset, end: last.offset + Math.max(1, last.length) });
+      const total = roots[cur] ? roots[cur].bytes.length : 0;
+      for (let i = 0; i < path.length - 1; i++) {
+        const a = posOf(path[i]);
+        if (a && !(a.offset === 0 && a.length >= total)) out.push({ cls: anc, start: a.offset, end: a.offset + a.length });
+      }
+      return out;
+    }
+    function describePath(path) {
+      return path.map(fieldLabel).join(' › ');
+    }
+
+    function onTreeSelect(field, path) {
+      if (!hv) return;
+      const ri = rootIndexOf(field);
+      if (ri >= 0) showRoot(ri);
+      hv.highlight(ranges(path, 'hl-primary', 'hl-secondary'));
+      const p = posOf(field);
+      if (p) {
+        hv.setCursor(p.offset);
+        selLine = 'Selected: ' + describePath(path) + ' — ' + plural(p.length, 'byte') + ' at ' + hexOff(p.offset) +
+          (typeof field.valueOffset === 'number' ? ' (value at ' + hexOff(field.valueOffset) + ', ' + plural(field.valueLength, 'byte') + ')' : '');
+      } else {
+        selLine = 'Selected: ' + describePath(path) + ' — derived value, no byte position';
+      }
+      setLine(selLine);
+    }
+    function onTreeHover(field, info) {
+      if (!hv) return;
+      if (!field) { hv.highlight([{ cls: 'hl-hover', start: 0, end: 0 }, { cls: 'hl-hover-anc', start: 0, end: 0 }]); return; }
+      if (rootIndexOf(field) !== cur) return;
+      if (info && typeof info.offset === 'number') {
+        hv.highlight([{ cls: 'hl-hover', start: info.offset, end: info.offset + 1 }, { cls: 'hl-hover-anc', start: 0, end: 0 }]);
+        return;
+      }
+      const p = posOf(field);
+      hv.highlight([{ cls: 'hl-hover', start: p ? p.offset : 0, end: p ? p.offset + Math.max(1, p.length) : 0 }, { cls: 'hl-hover-anc', start: 0, end: 0 }]);
+    }
+    function onHexHover(off) {
+      if (!tree) return;
+      const root = sep && roots[cur] ? roots[cur].field : undefined;
+      const path = off === null ? tree.hoverByOffset(null) : tree.hoverByOffset(off, root);
+      if (off === null) {
+        hv.highlight([{ cls: 'hl-hover', start: 0, end: 0 }, { cls: 'hl-hover-anc', start: 0, end: 0 }]);
+        setLine(selLine);
+        return;
+      }
+      hv.highlight(ranges(path, 'hl-hover', 'hl-hover-anc'));
+      const b = roots[cur].bytes[off];
+      setLine(hexOff(off) + ' = ' + (b < 16 ? '0' : '') + b.toString(16).toUpperCase() + ': ' +
+        (path.length ? describePath(path) : 'not part of a decoded field'));
+    }
+    function onHexSelect(off) {
+      if (!tree) return;
+      const root = sep && roots[cur] ? roots[cur].field : undefined;
+      if (!tree.selectByOffset(off, root)) setLine(hexOff(off) + ': not part of a decoded field');
+    }
+
+    function applyToggle() {
+      const on = toggle.checked;
+      pane.hidden = !on;
+      view.classList.toggle('no-hex', !on);
+    }
+    toggle.addEventListener('change', applyToggle);
+    applyToggle();
+
+    return {
+      // rootBytesList[i] = bytes of fields[i] (already annotated with offsets)
+      show(fields, rootBytesList, o) {
+        const so = o || {};
+        if (tree) tree.destroy();
+        treeEl.textContent = '';
+        if (!hasViews) { treeEl.textContent = 'Viewer failed to load.'; return; }
+        ensureHex();
+        sep = !!so.separateRoots;
+        // Without separate roots every top-level field shares the first byte array.
+        roots = sep ? fields.map((f, i) => ({ field: f, bytes: rootBytesList[i] || new Uint8Array(0) }))
+          : [{ field: fields[0] || null, bytes: rootBytesList[0] || new Uint8Array(0) }];
+        cur = -1;
+        selLine = 'Hover a byte to see its field; click a field or a byte to select it.';
+        tree = FieldTree.render(treeEl, fields, {
+          showUnsetBits: !!so.showUnsetBits, separateRoots: sep, label: ids.label + ' fields',
+          onSelect: onTreeSelect, onHover: onTreeHover,
+        });
+        view.hidden = false;
+        applyToggle();
+        showRoot(0);
+        setLine(selLine);
+      },
+      error(msg) {
+        this.clear();
+        view.hidden = false;
+        pane.hidden = true;
+        treeEl.appendChild(el('p', 'error-text', msg));
+      },
+      clear() {
+        if (tree) tree.destroy();
+        tree = null;
+        roots = [];
+        cur = -1;
+        treeEl.textContent = '';
+        if (hv) hv.setBytes(new Uint8Array(0));
+        cap.textContent = '';
+        setLine('');
+      },
+    };
   }
+
+  const apduView = createDecodeView({
+    view: 'apduView', tree: 'apduOut', pane: 'apduHexPane', hex: 'apduHex', caption: 'apduHexCap',
+    status: 'apduHexStatus', toggle: 'apduShowBytes', label: 'APDU bytes',
+  });
 
   if (decoder) {
     initApdu();
@@ -820,35 +960,38 @@
   // ---------- TLV ----------
   let lastTlv = null;
 
-  function renderTlvNodes(nodes) {
-    const ul = document.createElement('ul');
-    for (const n of nodes) {
-      const li = document.createElement('li');
-      const head = document.createElement('div');
-      head.className = 'tlv-node' + (n.constructed ? ' constructed' : '');
-      head.innerHTML = '<span class="tlv-tag">' + n.tag + '</span>' +
-        '<span class="tlv-len">len ' + n.length + (n.indefinite ? ' (indef)' : '') + '</span>' +
-        '<span class="muted">@' + n.offset + ' ' + n.tagClass + (n.constructed ? ', constructed' : '') + '</span>';
-      li.appendChild(head);
-      if (n.children) {
-        li.appendChild(renderTlvNodes(n.children));
-      } else {
-        const v = document.createElement('div');
-        v.className = 'tlv-val';
-        const b = Codec.hexToBytes(n.value);
-        const ascii = Array.from(b).map(printable).join('');
-        v.innerHTML = '<code>' + (n.value || '(empty)') + '</code>' +
-          (b.length ? ' <span class="muted">"' + escapeHtml(ascii) + '"</span>' : '');
-        li.appendChild(v);
+  // Raw TLV nodes (Codec.decodeTlv) as Fields with byte positions, for the tree + hex pane.
+  function tlvNodesToFields(nodes, b) {
+    return nodes.map((n) => {
+      const tagLen = n.tag.length / 2;
+      const l0 = b[n.offset + tagLen];
+      const lenLen = l0 === undefined || l0 <= 0x80 ? 1 : 1 + (l0 & 0x7f);
+      const header = tagLen + lenLen;
+      const f = {
+        name: n.tag,
+        value: 'len ' + n.length + (n.indefinite ? ' (indefinite)' : '') + '  @' + n.offset + ' ' + n.tagClass + (n.constructed ? ', constructed' : ''),
+        offset: n.offset,
+        length: Math.min(b.length - n.offset, header + n.length + (n.indefinite ? 2 : 0)),
+        valueOffset: n.offset + header,
+        valueLength: n.length,
+      };
+      if (n.children) f.children = tlvNodesToFields(n.children, b);
+      else {
+        f.hex = n.value || '';
+        const v = Codec.hexToBytes(n.value || '');
+        f.note = v.length ? 'ASCII "' + Array.from(v).map(printable).join('') + '"' : '(empty)';
       }
-      ul.appendChild(li);
-    }
-    return ul;
+      return f;
+    });
   }
 
+  const tlvView = createDecodeView({
+    view: 'tlvView', tree: 'tlvTree', pane: 'tlvHexPane', hex: 'tlvHex', caption: 'tlvHexCap',
+    status: 'tlvHexStatus', toggle: 'tlvShowBytes', label: 'TLV bytes',
+  });
+
   $('tlvDecodeBtn').addEventListener('click', () => {
-    const out = $('tlvTree');
-    out.innerHTML = '';
+    tlvView.clear();
     try {
       const fmt = $('tlvInFormat').value;
       const input = $('tlvInput').value;
@@ -856,13 +999,18 @@
       if (used !== 'hex' && used !== 'base64' && used !== 'binary') throw new Error('TLV input must be hex, Base64 or binary');
       const b = Codec.toBytes(input, used);
       lastTlv = Codec.decodeTlv(b, { skipPadding: $('tlvSkipPad').checked });
-      if (decoder && $('tlvNamed').checked) out.appendChild(renderFields(decoder.describeTlv(b), 0));
-      else out.appendChild(renderTlvNodes(lastTlv));
+      let fields;
+      if (decoder && $('tlvNamed').checked) {
+        fields = decoder.describeTlv(b);
+        if (hasViews) FieldOffsets.annotateList(fields, Codec.bytesToHex(b), 0);
+      } else {
+        fields = tlvNodesToFields(lastTlv, b);
+      }
+      tlvView.show(fields, [b], { separateRoots: false });
       status('Decoded ' + lastTlv.length + ' top-level TLV object(s)');
     } catch (e) {
       lastTlv = null;
-      out.innerHTML = '<p class="error-text"></p>';
-      out.firstChild.textContent = e.message;
+      tlvView.error(e.message);
       status(e.message, true);
     }
   });
