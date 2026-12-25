@@ -142,7 +142,8 @@ const Decoder = require('./dec-core.js');      // browser: window.Decoder
 const d = Decoder.create(modules);             // browser default: Decoder.create(self.DecoderModules)
 d.decodeCommand(bytes, opts?)    -> Field      // opts: { history: cmd[] | hex[] }
 d.decodeResponse(bytes, cmd?)     -> Field
-d.decodeTrace(text)               -> Field[]   // multi-line trace, pairs commands with responses
+d.decodeTrace(text, opts?)        -> Field[]   // multi-line trace, pairs commands with responses
+d.decodeTrace(entries, opts?)     -> Field[]   // pre-extracted log entries (see below)
 d.describeTlv(bytes, parentTag?)  -> Field[]
 d.describeElement(tag, value)     -> Field
 d.decodeAs(name, bytes)           -> Field
@@ -152,6 +153,19 @@ d.parseCommand(bytes, opts?)      -> cmd        // opts as decodeCommand; insNam
 d.findCommands(cla, ins)          -> [{ moduleId, name, cla, score }]   // CLA/INS only
 d.findCommands(cmdBytes, opts?)   -> [{ moduleId, name, cla, score }]   // ranked with match()
 ```
+
+### Trace entries
+
+`decodeTrace` also takes an array of entries, as produced by `TraceLog.cardEntries(TraceLog.extract(text), channels)` (reader / driver logs, `public/lib/trace-log.js`) or `Trace14443.extract(csv).entries` (frame captures):
+
+```js
+{ line, label, channel?, dir: 'C' | 'R' | null, hex, error?, as?, note?, responseTimeUs? }
+```
+
+- `dir: 'C'` / `'R'` entries are paired exactly like trace lines (61XX chaining, `ctx.history`). A command followed by another command gets a "Response N: no response" warning field instead of being paired with the later response; so does a command left open at the end.
+- An entry with `as` is decoded with `decodeAs(as, bytes)` (`'auto'` = `decodeAuto`), as is one with no direction; neither affects the pairing. `as: null` means "do not decode": the entry is listed with its `note`.
+- Every field from an entry gets a note starting with its source, `Line 412 · pTxBuffer.`, then the entry's `note` and, with `responseTimeUs`, "Card responded in 11 ms.". The entry is kept on the field as the non-enumerable `traceEntry`.
+- `hex` may contain X mask nibbles. `opts.unmask(hex, 'command' | 'response' | 'auto') -> { hex, masks }` turns them into bytes (`Masked.unmask` from `public/lib/masked.js`), `opts.mark(field, masks)` marks the decoded fields (`Masked.markFields`: value prefixed "Masked: ", severity `warn`, note "Masked in the log (X); N of M bytes shown, padded for decoding"), and `opts.notice(masks)` gives a top-level warning field put first (`Masked.notice`). Text traces accept X nibbles too when `opts.unmask` is given. Without `unmask`, X is read as 0.
 
 ATR (`decodeAs('atr', ...)`): TS = 3B direct; TS = 3F inverse convention, decoded as given when consistent (readers usually report converted bytes), otherwise the bytes after TS are converted (bit order reversed and complemented) if that gives a consistent ATR; TS = 03 is a raw inverse-convention stream and every byte is converted. When bytes were converted the root has `converted` (hex) and a "Converted ATR" child, and children carry explicit `offset`/`length` pointing at the input bytes.
 

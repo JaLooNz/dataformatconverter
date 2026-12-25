@@ -1361,7 +1361,77 @@
   // ---------- APDU / card data ----------
   const decoder = (typeof Decoder !== 'undefined') ? Decoder.create(self.DecoderModules || []) : null;
 
+
+  // Made-up reader / driver logs (invented values: public PPSE / Mastercard AIDs, a test PAN).
+  const READER_LOG_EXAMPLE = [
+    '        Host >> [ 4026B20C ]',
+    '        Detect Card Start!!!',
+    '                RF >> [ 26 ]',
+    '                RF << [ 4400 ]',
+    'phpalI14443p4a_Rats',
+    '        bFsdi >> [ 08 ]',
+    '        bCid >> [ 00 ]',
+    'phpalI14443p4a_Rats (5 ms)',
+    '        pAts << [ 067577810280 ]',
+    '        status << [ 0000 ]',
+    'DATA APDU-CMD = [ 00A404000E325041592E5359532E444446303100 ]',
+    'phpalI14443p4_Exchange',
+    '        wOption >> [ 0000 ]',
+    '        pTxBuffer >> [ 00A404000E325041592E5359532E444446303100 ]',
+    '                RF >> [ 0200A404000E325041592E5359532E444446303100 ]',
+    'IsoHandling (Timeout) [43]',
+    'IsoHandling (F=14/A=14/T=14 [0000])',
+    'phpalI14443p4_Exchange (480 ms)',
+    '        status << [ 0102 ]',
+    'DATA APDU-CMD = [ 00A404000E325041592E5359532E444446303100 ]',
+    'phpalI14443p4_Exchange',
+    '        wOption >> [ 0000 ]',
+    '        pTxBuffer >> [ 00A404000E325041592E5359532E444446303100 ]',
+    '                RF >> [ 0300A404000E325041592E5359532E444446303100 ]',
+    'phpalI14443p4_Exchange (14 ms)',
+    '        ppRxBuffer << [ 6F2F840E325041592E5359532E4444463031A51DBF0C1A61184F07A0000000041010500A4D6173746572436172648701019000 ]',
+    '        status << [ 0000 ]',
+    'DATA APDU-RSP = [ 6F2F840E325041592E5359532E4444463031A51DBF0C1A61184F07A0000000041010500A4D6173746572436172648701019000 ]',
+    'DATA APDU-CMD = [ 00A4040007A000000004101000 ]',
+    'phpalI14443p4_Exchange',
+    '        pTxBuffer >> [ 00A4040007A000000004101000 ]',
+    'phpalI14443p4_Exchange (11 ms)',
+    '        ppRxBuffer << [ 6F1F8407A0000000041010A514500A4D6173746572436172648701015F2D02656E9000 ]',
+    '        status << [ 0000 ]',
+    'DATA APDU-RSP = [ 6F1F8407A0000000041010A514500A4D6173746572436172648701015F2D02656E9000 ]',
+    '40 26 [FB] (480 ms)',
+  ].join('\n');
+  const MASKED_LOG_EXAMPLE = [
+    'DATA APDU-CMD = [ 00A4040007XXXXXXXX00 ]',
+    'phpalI14443p4_Exchange',
+    '        pTxBuffer >> [ 00A4040007XXXXXXXX00 ]',
+    '                RF >> [ 0200A4040007A000000004101000 ]',
+    'phpalI14443p4_Exchange (12 ms)',
+    '        ppRxBuffer << [ 6F1F8407XXXXXXXXA514500A4D6173746572436172648701015F2D02656E9000 ]',
+    '        status << [ 0000 ]',
+    'DATA APDU-CMD = [ 00B2010C00 ]',
+    'phpalI14443p4_Exchange',
+    '        pTxBuffer >> [ 00B2010C00 ]',
+    'phpalI14443p4_Exchange (9 ms)',
+    '        ppRxBuffer << [ 702557135413XXXXXXXX0010D2512XXXXXXXXXXXXXXXXF5A085413XXXX00105F24032512319000 ]',
+    '        status << [ 0000 ]',
+  ].join('\n');
+  const TLV_LOG_EXAMPLE = [
+    '[L3] Transaction completed',
+    'DATA FINAL OUTCOME = [ 9F02060000000010009F03060000000000009F26081122334455667788820219809F360200019F270180 ]',
+    'VALUE Priority = [ 1 / 01\'h ]',
+    'DATA Message = [ 0102 9F0206000000001000 5F2A020978 ]',
+    '                        EMV record data [ 57135413330089600010D25122010000000000000F5F24032512315A08541333XXXXXX0010 ]',
+    '                        +TLV [ 57 ]      [ 13 ][ 5413330089600010D25122010000000000000F ]',
+    '                        +TLV [ 5F24 ]    [ 03 ][ 251231 ]',
+    '        ppRxBuffer << [ 770A820219809404080101009000 ]',
+    '                RF << [ 920000 ]',
+    '40 26 [FB] (480 ms)',
+  ].join('\n');
+
   const APDU_EXAMPLES = [
+    ['Reader log (driver + RF noise)', 'trace', READER_LOG_EXAMPLE],
+    ['Reader log with masked card data (X)', 'trace', MASKED_LOG_EXAMPLE],
     ['EMV contactless trace (PPSE, SELECT, GPO, GENERATE AC)', 'trace',
       '> 00A404000E325041592E5359532E444446303100\n' +
       '< 6F2F840E325041592E5359532E4444463031A51DBF0C1A61184F07A0000000031010500A56495341204445424954870101 9000\n' +
@@ -1396,6 +1466,7 @@
     ['ISO 8583 0110 authorization response (DE 39, DE 55 issuer data, MAC)', 'iso8583:message',
       '0110722000000E808201164761739001010010000000000000001000122510300112345634333635313031323334353641314232433330305445524D3030303109780036910A1122334455667788303072169F180411223344860D842400000811223344556677880102030405060708'],
     ['Response with status word only', 'response', '63C2'],
+    ['Masked response APDU (X, mask shorter than the length)', 'response', '6F1F8407XXXXXXXXA514500A4D6173746572436172648701015F2D02656E9000'],
   ];
 
   function initApdu() {
@@ -1446,7 +1517,100 @@
     for (let i = 0; i < lines.length && i < 10000; i++) {
       if (TRACE_LINE_RE.test(lines[i].trimStart())) return true;
     }
-    return false;
+    return !!logSource(input); // reader / driver log or frame-capture CSV
+  }
+
+  // ---------- Reader logs and frame captures (APDU and TLV tabs) ----------
+  const hasTraceLog = typeof TraceLog !== 'undefined';
+  const hasMasked = typeof Masked !== 'undefined';
+  const hasFrames = () => typeof Trace14443 !== 'undefined' && Trace14443 && typeof Trace14443.isFrameTrace === 'function';
+  const maskOpts = hasMasked ? { unmask: Masked.unmask, mark: Masked.markFields, notice: Masked.notice } : {};
+
+  // 'frames' (contactless frame-capture CSV), 'reader' (labelled reader / driver log) or null.
+  function logSource(input) {
+    if (hasFrames()) {
+      try { if (Trace14443.isFrameTrace(input)) return 'frames'; } catch (e) { /* not a capture */ }
+    }
+    try { if (hasTraceLog && TraceLog.isReaderLog(input)) return 'reader'; } catch (e) { /* not a log */ }
+    return null;
+  }
+
+  // Channel checkboxes + summary for one tab. The extraction and the choices are kept while the
+  // same input is shown.
+  function createLogUi(ids, purpose, rerun) {
+    const box = $(ids.fieldset);
+    const host = $(ids.groups);
+    const sum = $(ids.summary);
+    let st = null; // { input, src, result, included: Set }
+    host.addEventListener('change', (e) => {
+      const t = e.target;
+      if (!st || !t || t.type !== 'checkbox') return;
+      if (t.checked) st.included.add(t.value); else st.included.delete(t.value);
+      rerun();
+    });
+    function render() {
+      host.textContent = '';
+      const kinds = st.src === 'frames' && Trace14443.KINDS ? Trace14443.KINDS : null;
+      for (const g of TraceLog.groups(st.result.channels, kinds)) {
+        const fs = document.createElement('fieldset');
+        fs.className = 'log-group';
+        fs.appendChild(el('legend', null, g.title));
+        for (const ch of g.channels) {
+          const lab = el('label', 'log-ch');
+          const cb = document.createElement('input');
+          cb.type = 'checkbox';
+          cb.value = ch.label;
+          cb.checked = st.included.has(ch.label);
+          lab.appendChild(cb);
+          lab.appendChild(document.createTextNode(' ' + ch.label + ' '));
+          lab.appendChild(el('span', 'muted', '×' + fmtN(ch.count)));
+          fs.appendChild(lab);
+        }
+        host.appendChild(fs);
+      }
+    }
+    return {
+      // The extraction for `input` (re-used while the input is unchanged).
+      use(input, src) {
+        if (!st || st.input !== input || st.src !== src) {
+          const result = src === 'frames' ? Trace14443.extract(input) : TraceLog.extract(input);
+          const def = src === 'frames' && purpose !== 'tlv' && typeof Trace14443.defaultIncluded === 'function'
+            ? Trace14443.defaultIncluded(result.channels) : TraceLog.defaultIncluded(result.channels, purpose);
+          st = { input, src, result, included: new Set(def) };
+          render();
+        }
+        box.hidden = false;
+        return st;
+      },
+      summary(text) { sum.textContent = text; sum.hidden = !text; },
+      hide() {
+        st = null;
+        host.textContent = '';
+        box.hidden = true;
+        sum.textContent = '';
+        sum.hidden = true;
+      },
+    };
+  }
+
+  // Masked hex (X nibbles) for a byte-based APDU mode: { bytes, masks } or null.
+  const MASK_KIND = { command: 'command', response: 'response', tlv: 'tlv', auto: 'auto', element: 'raw' };
+  function maskedInput(input, mode) {
+    if (!hasMasked || !Masked.isMaskedHex(input)) return null;
+    const r = Masked.unmask(input, MASK_KIND[mode] || 'raw');
+    return { bytes: Codec.hexToBytes(r.hex), masks: r.masks };
+  }
+
+  // Decode a reader log / frame capture with the chosen channels.
+  function runApduLog(input, src) {
+    const st = apduLog.use(input, src);
+    const entries = TraceLog.cardEntries(st.result, [...st.included]);
+    const fields = decoder.decodeTrace(entries, maskOpts);
+    const ch = st.result.channels;
+    const apduCount = entries.filter((e) => ch[e.label] && ch[e.label].kind === 'apdu' && (e.dir === 'C' || e.dir === 'R')).length;
+    apduLog.summary(TraceLog.summary(st.result, [...st.included], 'apdu', apduCount,
+      { merged: entries.merged, source: src === 'frames' ? 'Frame capture' : 'Reader log' }));
+    return fields;
   }
 
   function runApdu() {
@@ -1454,27 +1618,41 @@
     if (!decoder) { apduView.error('Decoder failed to load.'); return; }
     const mode = $('apduMode').value;
     const input = $('apduInput').value.trim();
-    if (!input) return status('Nothing to decode', true);
+    if (!input) { apduLog.hide(); return status('Nothing to decode', true); }
     try {
       let fields;
-      if (mode === 'trace') {
-        fields = decoder.decodeTrace(input);
-      } else if (mode === 'element') {
-        const tag = Codec.cleanHex($('apduTag').value).toUpperCase();
-        if (!tag) throw new Error('Enter the tag of the data element');
-        fields = [decoder.describeElement(tag, textOf(input))];
-      } else if (mode === 'auto' && looksLikeTrace(input)) {
-        fields = decoder.decodeTrace(input);
-      } else {
-        const bytes = textOf(input);
-        fields = [mode === 'auto' ? decoder.decodeAuto(bytes) : decoder.decodeAs(mode, bytes)];
-      }
-      const isTrace = fields.length > 1;
       let inputHex = '';
-      if (!isTrace && mode !== 'element') {
-        try { inputHex = Codec.bytesToHex(textOf(input)); } catch (e) { inputHex = ''; }
+      let isTrace = false;
+      const src = (mode === 'auto' || mode === 'trace') ? logSource(input) : null;
+      if (src) {
+        fields = runApduLog(input, src);
+        isTrace = true;
+      } else {
+        apduLog.hide();
+        if (mode === 'trace' || (mode === 'auto' && looksLikeTrace(input))) {
+          fields = decoder.decodeTrace(input, maskOpts);
+          isTrace = true;
+        } else {
+          const m = maskedInput(input, mode);
+          let b;
+          if (mode === 'element') {
+            const tag = Codec.cleanHex($('apduTag').value).toUpperCase();
+            if (!tag) throw new Error('Enter the tag of the data element');
+            b = m ? m.bytes : textOf(input);
+            fields = [decoder.describeElement(tag, b)];
+          } else {
+            b = m ? m.bytes : textOf(input);
+            fields = [mode === 'auto' ? decoder.decodeAuto(b) : decoder.decodeAs(mode, b)];
+            inputHex = Codec.bytesToHex(b);
+          }
+          if (m && m.masks.length) {
+            rootBytes(fields[0], inputHex);
+            Masked.markFields(fields[0], m.masks);
+            fields.unshift(Masked.notice(m.masks));
+          }
+        }
       }
-      apduView.show(fields, fields.map((f) => rootBytes(f, inputHex)), { separateRoots: isTrace, showUnsetBits: $('apduAllBits').checked });
+      apduView.show(fields, fields.map((f) => rootBytes(f, inputHex)), { separateRoots: isTrace || fields.length > 1, showUnsetBits: $('apduAllBits').checked });
       status('Decoded');
     } catch (e) {
       apduView.error(e.message);
@@ -1631,7 +1809,9 @@
         });
         view.hidden = false;
         applyToggle();
-        showRoot(0);
+        // the first root with bytes (a notice such as "Masked data" has none)
+        const first = roots.findIndex((r) => r.bytes.length);
+        showRoot(first < 0 ? 0 : first);
         setLine(selLine);
       },
       error(msg) {
@@ -1657,6 +1837,8 @@
     view: 'apduView', tree: 'apduOut', pane: 'apduHexPane', hex: 'apduHex', caption: 'apduHexCap',
     status: 'apduHexStatus', toggle: 'apduShowBytes', label: 'APDU bytes',
   });
+  const apduLog = hasTraceLog ? createLogUi({ fieldset: 'apduLogChannels', groups: 'apduLogGroups', summary: 'apduLogSummary' }, 'apdu', () => runApdu())
+    : { use() { throw new Error('Log support failed to load'); }, summary() {}, hide() {} };
 
   if (decoder) {
     initApdu();
@@ -1682,6 +1864,11 @@
 
   // ---------- TLV ----------
   let lastTlv = null;
+  const TLV_EXAMPLES = [
+    ['Reader log (TLV values among other output)', TLV_LOG_EXAMPLE],
+    ['FCI template (SELECT response data)', '6F1F8407A0000000041010A514500A4D6173746572436172648701015F2D02656E'],
+    ['Masked record (X, one mask shorter than its length)', '702557135413XXXXXXXX0010D2512XXXXXXXXXXXXXXXXF5A085413XXXX00105F2403251231'],
+  ];
 
   // Raw TLV nodes (Codec.decodeTlv) as Fields with byte positions, for the tree + hex pane.
   function tlvNodesToFields(nodes, b) {
@@ -1713,14 +1900,42 @@
     status: 'tlvHexStatus', toggle: 'tlvShowBytes', label: 'TLV bytes',
   });
 
-  $('tlvDecodeBtn').addEventListener('click', () => {
+  const tlvLog = hasTraceLog ? createLogUi({ fieldset: 'tlvLogChannels', groups: 'tlvLogGroups', summary: 'tlvLogSummary' }, 'tlv', () => runTlv())
+    : { use() { throw new Error('Log support failed to load'); }, summary() {}, hide() {} };
+
+  // TLV values in a reader log: each one its own root ("Line 6 · DATA FINAL OUTCOME").
+  function runTlvLog(input, src) {
+    const st = tlvLog.use(input, src);
+    const items = TraceLog.tlvItems(st.result, [...st.included]);
+    const named = decoder && $('tlvNamed').checked;
+    const raw = { describeTlv: (b) => tlvNodesToFields(Codec.decodeTlv(b, { skipPadding: $('tlvSkipPad').checked }), b) };
+    const fields = TraceLog.decodeTlvItems(items, named ? decoder : raw, hasMasked ? Masked : null);
+    lastTlv = null;
+    tlvLog.summary(TraceLog.summary(st.result, [...st.included], 'tlv', items.length, { source: src === 'frames' ? 'Frame capture' : 'Reader log' }));
+    if (!fields.length) throw new Error('No TLV values in the chosen channels');
+    tlvView.show(fields, fields.map((f) => rootBytes(f, '')), { separateRoots: true });
+    status('Decoded ' + plural(items.length, 'TLV value') + ' from the log');
+  }
+
+  function runTlv() {
     tlvView.clear();
     try {
       const fmt = $('tlvInFormat').value;
       const input = $('tlvInput').value;
-      const used = fmt === 'auto' ? bestByteFormat(input) : fmt;
-      if (used !== 'hex' && used !== 'base64' && used !== 'binary') throw new Error('TLV input must be hex, Base64 or binary');
-      const b = Codec.toBytes(input, used);
+      const src = fmt === 'auto' && input.indexOf('\n') !== -1 ? logSource(input) : null;
+      if (src) { runTlvLog(input, src); return; }
+      tlvLog.hide();
+      let b;
+      let masks = [];
+      if ((fmt === 'auto' || fmt === 'hex') && hasMasked && Masked.isMaskedHex(input)) {
+        const r = Masked.unmaskTlv(input);
+        b = Codec.hexToBytes(r.hex);
+        masks = r.masks;
+      } else {
+        const used = fmt === 'auto' ? bestByteFormat(input) : fmt;
+        if (used !== 'hex' && used !== 'base64' && used !== 'binary') throw new Error('TLV input must be hex, Base64 or binary');
+        b = Codec.toBytes(input, used);
+      }
       lastTlv = Codec.decodeTlv(b, { skipPadding: $('tlvSkipPad').checked });
       let fields;
       if (decoder && $('tlvNamed').checked) {
@@ -1729,6 +1944,10 @@
       } else {
         fields = tlvNodesToFields(lastTlv, b);
       }
+      if (masks.length) {
+        Masked.markFields({ name: '', offset: 0, length: b.length, children: fields }, masks);
+        fields.unshift(Masked.notice(masks));
+      }
       tlvView.show(fields, [b], { separateRoots: false });
       status('Decoded ' + lastTlv.length + ' top-level TLV object(s)');
     } catch (e) {
@@ -1736,6 +1955,21 @@
       tlvView.error(e.message);
       status(e.message, true);
     }
+  }
+  $('tlvDecodeBtn').addEventListener('click', runTlv);
+  TLV_EXAMPLES.forEach((ex, i) => {
+    const o = document.createElement('option');
+    o.value = String(i);
+    o.textContent = ex[0];
+    $('tlvExample').appendChild(o);
+  });
+  $('tlvExample').addEventListener('change', (e) => {
+    const ex = TLV_EXAMPLES[parseInt(e.target.value, 10)];
+    if (!ex) return;
+    $('tlvInput').value = ex[1];
+    $('tlvInFormat').value = 'auto';
+    e.target.value = '';
+    runTlv();
   });
 
   $('tlvFromInput').addEventListener('click', () => {

@@ -2287,7 +2287,7 @@
 
     const MARK = /(\b(?:C-?APDU|R-?APDU|TX|RX|Command|Response|Cmd|Resp|Rsp)\b|->|<-|=>|<=|>>|<<|>|<)\s*[:=]?/i;
 
-    function parseTraceLine(line) {
+    function parseTraceLine(line, masked) {
       let s = line.replace(/(#|\/\/).*$/, '');
       if (!s.trim()) return null;
       let dir = null;
@@ -2301,55 +2301,160 @@
         payload = payload.replace(/^\s*\[[^\]]*\]\s*/, '').replace(/^\s*\d{1,4}[:\-/.]\d{1,2}(?:[:\-/.T ]\d{1,6})*\s+/, '');
       }
       payload = payload.replace(/0x/gi, '');
-      const hm = /^\s*([0-9A-Fa-f][0-9A-Fa-f\s:,\-]*)/.exec(payload);
+      const hm = (masked ? /^\s*([0-9A-Fa-fXx][0-9A-Fa-fXx\s:,\-]*)/ : /^\s*([0-9A-Fa-f][0-9A-Fa-f\s:,\-]*)/).exec(payload);
       if (!hm) return dir ? { dir: dir, error: 'No hex data after direction marker', text: line.trim() } : null;
       const rest = payload.slice(hm[0].length).trim();
       if (!dir && rest && /[0-9A-Za-z]/.test(rest)) return null; // free text line
       const h = Codec.cleanHex(hm[1]);
       if (h.length % 2) return { dir: dir, error: 'Odd number of hex digits', text: line.trim() };
       if (!h.length) return null;
+      if (/[Xx]/.test(h)) return { dir: dir, maskedHex: h.toUpperCase() };
       return { dir: dir, bytes: Codec.hexToBytes(h) };
     }
 
-    function decodeTrace(text) {
+    function msText(us) {
+      if (us < 1000) return Math.round(us) + ' µs';
+      const ms = us / 1000;
+      return (ms >= 100 ? Math.round(ms) : Math.round(ms * 10) / 10) + ' ms';
+    }
+
+    // decodeTrace(text | entries, opts)
+    //   text: "> command" / "< response" lines (direction inferred when missing)
+    //   entries: [{ line, label|channel, dir: 'C'|'R'|null, hex, error?, as?, note?, responseTimeUs? }]
+    //     (TraceLog.cardEntries); an entry with `as` (or no direction) decodes on its own via
+    //     decodeAs and does not affect command/response pairing; a command followed by another
+    //     command gets a "no response" line.
+    //   opts.unmask(hexWithX, 'command'|'response'|'auto') -> { hex, masks }  (masked.js)
+    //   opts.mark(field, masks)  marks masked fields; opts.notice(masks) -> top-level field
+    function decodeTrace(input, opts) {
+      const o = opts || {};
       const out = [];
-      const lines = String(text == null ? '' : text).split(/\r?\n/);
+      const isEntries = Array.isArray(input);
       let last = null;
       let n = 0;
       let pending = null;
       let chainOrig = null; // command whose response continued with 61XX
       const history = []; // parsed commands so far (ctx.history for match / decode)
-      for (const line of lines) {
-        let e;
-        try { e = parseTraceLine(line); } catch (err) { e = { error: err.message, text: line.trim() }; }
-        if (!e) continue;
-        if (!e.dir) e.dir = last === 'C' ? 'R' : 'C';
-        last = e.dir;
-        if (e.error) { out.push(errField(e.dir === 'C' ? 'Command' : 'Response', e.error + ': ' + e.text)); continue; }
+      const allMasks = [];
+
+      function srcText(src) {
+        if (!src) return '';
+        const ch = src.channel || src.label;
+        return (src.line != null ? 'Line ' + src.line : '') + (ch ? (src.line != null ? ' · ' : '') + ch : '');
+      }
+      function finish(f, e) {
+        const src = e.src;
+        if (src) {
+          const parts = [];
+          const st = srcText(src);
+          if (st) parts.push(st + '.');
+          if (src.note) parts.push(String(src.note).replace(/\.?$/, '.'));
+          if (typeof src.responseTimeUs === 'number' && isFinite(src.responseTimeUs)) parts.push('Card responded in ' + msText(src.responseTimeUs) + '.');
+          if (parts.length) f.note = parts.join(' ') + (f.note ? ' ' + f.note : '');
+          Object.defineProperty(f, 'traceEntry', { value: src, enumerable: false, configurable: true });
+        }
+        if (e.masks && e.masks.length) {
+          allMasks.push.apply(allMasks, e.masks);
+          if (typeof o.mark === 'function') { try { o.mark(f, e.masks); } catch (err) { /* marking is cosmetic */ } }
+        }
+        out.push(f);
+      }
+      function noResponse(p, why) {
+        const f = U.field('Response ' + p.n + ': no response', null, 'No response', { severity: 'warn', note: why });
+        out.push(f);
+      }
+      function bytesOf(e, kind) {
+        if (e.maskedHex) {
+          let r;
+          if (typeof o.unmask === 'function') {
+            try { r = o.unmask(e.maskedHex, kind); } catch (err) { r = null; }
+          }
+          if (!r || typeof r.hex !== 'string') r = { hex: e.maskedHex.replace(/X/gi, '0'), masks: [] };
+          e.masks = r.masks || [];
+          e.bytes = Codec.hexToBytes(r.hex);
+        }
+        return e.bytes;
+      }
+
+      function step(e) {
+        if (e.error) {
+          finish(errField(e.dir === 'C' ? 'Command' : e.dir === 'R' ? 'Response' : 'Entry', e.error + (e.text ? ': ' + e.text : '')), e);
+          return;
+        }
+        if (e.as || (isEntries && !e.dir)) {
+          const b = bytesOf(e, 'auto');
+          const f = e.as && e.as !== 'auto' ? decodeAs(e.as, b) : decodeAuto(b);
+          if (e.src && e.src.label && f.name && f.name.indexOf(e.src.label) === -1 && !e.as) f.name = e.src.label + ': ' + f.name;
+          finish(f, e);
+          return;
+        }
         if (e.dir === 'C') {
+          if (isEntries && pending) noResponse(pending, 'The next card entry is another command');
           n++;
-          const opts = { history: history.slice(-HISTORY_MAX) };
-          const cmd = parseCommand(e.bytes, opts);
-          const f = decodeCommand(e.bytes, opts);
+          const b = bytesOf(e, 'command');
+          const opts2 = { history: history.slice(-HISTORY_MAX) };
+          const cmd = parseCommand(b, opts2);
+          const f = decodeCommand(b, opts2);
           history.push(cmd);
           f.name = 'Command ' + n + ': ' + (cmd.insName || 'Unknown INS ' + H(cmd.ins == null ? 0 : cmd.ins));
-          out.push(f);
+          finish(f, e);
           let ctxCmd = cmd;
           if (cmd.ins === 0xc0 && chainOrig) ctxCmd = chainOrig;
           else chainOrig = null;
           pending = { n: n, cmd: cmd, ctxCmd: ctxCmd };
         } else {
+          const b = bytesOf(e, 'response');
           const ctxCmd = pending ? pending.ctxCmd : null;
-          const f = decodeResponse(e.bytes, ctxCmd);
+          const f = decodeResponse(b, ctxCmd);
           const swF = f.children && f.children[f.children.length - 1];
-          const swText = e.bytes.length >= 2 ? H(e.bytes[e.bytes.length - 2]) + H(e.bytes[e.bytes.length - 1]) + ' ' + (swF && swF.value ? swF.value : '') : 'invalid';
+          const swText = b.length >= 2 ? H(b[b.length - 2]) + H(b[b.length - 1]) + ' ' + (swF && swF.value ? swF.value : '') : 'invalid';
           f.name = (pending ? 'Response ' + pending.n : 'Response (no command)') + ': ' + swText;
           if (pending && ctxCmd !== pending.cmd) appendNote(f, 'Decoded as the continuation of ' + (ctxCmd.insName || 'the previous command') + '.');
-          out.push(f);
-          if (e.bytes.length >= 2 && e.bytes[e.bytes.length - 2] === 0x61) chainOrig = ctxCmd;
+          finish(f, e);
+          if (b.length >= 2 && b[b.length - 2] === 0x61) chainOrig = ctxCmd;
           else chainOrig = null;
           pending = null;
         }
+      }
+
+      if (isEntries) {
+        for (const src of input) {
+          if (!src || typeof src !== 'object') continue;
+          if (src.as === null && Object.prototype.hasOwnProperty.call(src, 'as')) {
+            // "do not decode": a summary line such as a polling burst
+            const f = U.field(src.label || src.channel || 'Entry', typeof src.hex === 'string' && /^[0-9A-Fa-f]*$/.test(src.hex) && src.hex.length % 2 === 0 && src.hex ? src.hex : null,
+              src.note || 'Not decoded', { severity: 'info' });
+            const st = srcText(src);
+            if (st) f.note = st + '.';
+            Object.defineProperty(f, 'traceEntry', { value: src, enumerable: false, configurable: true });
+            out.push(f);
+            continue;
+          }
+          const e = { dir: src.dir === 'C' || src.dir === 'R' ? src.dir : null, as: src.as || null, src: src };
+          const h = String(src.hex == null ? '' : src.hex).replace(/[\s:]/g, '');
+          if (src.error) e.error = src.error;
+          else if (!h.length) e.error = 'No data';
+          else if (h.length % 2) e.error = 'Odd number of hex digits';
+          else if (/[^0-9A-Fa-fXx]/.test(h)) e.error = 'Not hex';
+          else if (/[Xx]/.test(h)) e.maskedHex = h.toUpperCase();
+          else e.bytes = Codec.hexToBytes(h);
+          try { step(e); } catch (err) { out.push(errField('Entry', 'Decoder error: ' + err.message + (srcText(src) ? ' (' + srcText(src) + ')' : ''))); }
+        }
+        if (pending) noResponse(pending, 'The log ends before a response');
+      } else {
+        const lines = String(input == null ? '' : input).split(/\r?\n/);
+        const masked = typeof o.unmask === 'function';
+        for (const line of lines) {
+          let e;
+          try { e = parseTraceLine(line, masked); } catch (err) { e = { error: err.message, text: line.trim() }; }
+          if (!e) continue;
+          if (!e.dir) e.dir = last === 'C' ? 'R' : 'C';
+          last = e.dir;
+          step(e);
+        }
+      }
+      if (allMasks.length && typeof o.notice === 'function') {
+        try { out.unshift(o.notice(allMasks)); } catch (err) { /* optional */ }
       }
       if (!out.length) out.push(U.field('Trace', null, 'No APDUs found', { severity: 'warn' }));
       return out;
@@ -2376,7 +2481,7 @@
       parseCommand: function (b, opts) { return parseCommand(b, opts); },
       decodeCommand: safe(decodeCommand, 'Command APDU'),
       decodeResponse: safe(decodeResponse, 'Response APDU'),
-      decodeTrace: function (t) { try { return decodeTrace(t); } catch (e) { return [errField('Trace', 'Internal decoder error: ' + e.message)]; } },
+      decodeTrace: function (t, o) { try { return decodeTrace(t, o); } catch (e) { return [errField('Trace', 'Internal decoder error: ' + e.message)]; } },
       describeTlv: function (b, p) { try { return describeTlv(b, p); } catch (e) { return [errField('TLV', 'Internal decoder error: ' + e.message)]; } },
       describeElement: describeElement,
       lookupTag: lookupTag,

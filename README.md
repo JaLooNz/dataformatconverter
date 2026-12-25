@@ -55,6 +55,9 @@ Input formats are detected automatically, or you can choose one by hand. When sh
 | Command APDU | ISO/IEC 7816-4 | CLA (chaining, secure messaging, logical channels 0-19, proprietary class), INS names, P1/P2 per command, Lc/Le for cases 1, 2S, 3S, 4S, 2E, 3E, 4E |
 | Response APDU | ISO/IEC 7816-4 | Every status word (`61XX`, `63CX`, `6CXX` with values), response data by command |
 | Traces | n/a | `>`/`<`, `C-APDU`/`R-APDU`, `TX`/`RX` lines; responses decoded in the context of their command |
+| Reader / driver logs | n/a | Logs with `label >> [ hex ]`, `label = [ hex ]`, `label: [hex]` or `label [ hex ]` lines among other output: only the card APDUs (`pTxBuffer`/`ppRxBuffer`, `DATA APDU-CMD`/`-RSP`, …) are decoded, repeated lines merged, an exchange that timed out shows "no response"; a summary lists what was skipped (RF and host frames, driver parameters, text) and checkboxes include any channel (the ATS, RF frames, …). In the TLV tab the TLV-bearing values (`DATA …`, record data, response data without SW) are decoded one by one, skipping a short header when needed |
+| Masked hex | n/a | Hex with X digits (`5A0854XXXXXXXX0010`): decoded as 0, with masks shorter than the declared length padded so the rest of a TLV / command / response still decodes; masked fields are marked |
+| Contactless frame captures | ISO/IEC 14443-3/-4 | Analyser CSV exports (`number;direction (P,L,none);frame name;frame bytes;…`): CRC_A/CRC_B checked per frame, I-block INF extracted as APDUs, chained blocks joined, S(WTX) skipped and counted, R(NAK) retransmissions not duplicated, polling collapsed per burst, sessions split at field Reset, response times |
 | ATR | ISO/IEC 7816-3 | TS, T0, TA/TB/TC/TD chain (Fi/Di, guard time, T=0/1/15, IFSC/BWI/CWI), historical bytes (compact-TLV), TCK |
 | File control | ISO/IEC 7816-4 | FCI `6F`, FCP `62` (file descriptor, life cycle status), FMD `64`, OIDs |
 | EMV data elements | EMV 4.4 Books 1-4, Contactless Books C-2/C-3 | All Annex A tags; bitmaps for AIP, AUC, TVR, TSI, CVM Results, Terminal Capabilities, Additional Terminal Capabilities, TTQ, CTQ, CID, IAC/TAC; CVM List, AFL, DOLs, Track 1/2 (Luhn check, service code), Issuer Application Data (Visa / M/Chip), amounts, dates, currency and country codes, AIDs |
@@ -83,7 +86,7 @@ Where a meaning is payment-scheme proprietary or edition-dependent, it is labell
 - **JSON**: format (2 spaces, 4 spaces or tab), minify and validate, with line/column errors.
 - **Download**: by default the file is built in the browser (Blob), so there's no size limit and nothing is uploaded. Use attachment to save it, or inline to open it in a new tab as a safe type (text, JSON, PDF, images, audio, video). Alternatively, the server mode posts the bytes to `/api/download`, which returns `application/octet-stream` with `Content-Disposition: inline` or `attachment`. That endpoint is also what curl and scripts use.
 - **Hex editor tools**: select a byte range (Shift+click, drag, Shift+arrows), copy it as hex, a C/Java/Python array, Base64 or a hexdump, and paste hex. It also computes checksums and hashes (XOR/LRC, CRC-8/16/32/32C, CRC_A/CRC_B, Adler-32, MD5, SHA-1/256/384/512) and shows a data inspector (signed/unsigned integers and floats in little or big endian, BCD, dates, GUID).
-- **Drop or paste a file anywhere**: drag a file onto any tab (or paste a copied file outside a text box) and it is read locally, sniffed (JSON, APDU trace, ASN.1/PEM, ISO 8583, known binary formats, BER-TLV hex/Base64, text) and opened in the best tab, with an "Open in" chooser to pick another.
+- **Drop or paste a file anywhere**: drag a file onto any tab (or paste a copied file outside a text box) and it is read locally, sniffed (JSON, APDU trace or reader log, ASN.1/PEM, ISO 8583, known binary formats, BER-TLV hex/Base64, text) and opened in the best tab, with an "Open in" chooser to pick another.
 - **Recent inputs (optional, off by default)**: the History button in the header can remember the inputs of the last 20 actions (Convert, Decode, Compare, Format, Parse, Encode, file loads into the hex editor) in this browser's localStorage, with Restore and Delete per entry and Clear history. Inputs over 256 KB are skipped; the EMV crypto and Download tabs are never recorded (`public/history.js`).
 - **Accessibility**: keyboard-operable tabs (arrow keys, linkable `#tab` URLs), labelled controls, visible focus, WCAG AA contrast in light and dark mode.
 
@@ -253,6 +256,8 @@ public/lib/codec.js  Conversion, TLV and JSON functions (shared by browser and s
 public/lib/binenc.js       gzip / zlib / deflate, CBOR and MessagePack (Convert tab; inflate from lib/kaitai/inflate.js)
 public/lib/decode-util.js  Field model and bitmap helpers for the card decoders
 public/lib/dec-core.js     ISO 7816-3/-4 core: APDU parsing, status words, ATR, traces, module registry
+public/lib/trace-log.js    Reader / driver log extraction (channels, card APDUs, TLV values)
+public/lib/masked.js       Hex masked with X: unmasking with length repair, marking decoded fields
 public/lib/dec-emv.js      EMV data elements, bitmaps and commands
 public/lib/dec-gp.js       GlobalPlatform commands and data objects
 public/lib/dec-14443.js    ISO 14443-3/-4 frames and CRCs

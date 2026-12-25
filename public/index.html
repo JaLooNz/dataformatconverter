@@ -314,8 +314,13 @@
         <label class="muted"><input type="checkbox" id="apduAllBits"> show unset bits</label>
         <label class="muted"><input type="checkbox" id="apduShowBytes" checked> show bytes</label>
       </div>
-      <textarea id="apduInput" aria-label="APDU or card data" spellcheck="false" placeholder="Paste a command or response APDU, a trace (lines starting with &gt; and &lt;), TLV, an ATR, ATS, ATQA/SAK, an ISO 14443 frame or a data element value"></textarea>
-      <p class="muted">Decodes ISO/IEC 7816-3/-4, ISO/IEC 14443-3/-4, GlobalPlatform and EMV (contact and contactless) structures, with tag names and bitmaps. Ctrl+Enter decodes.</p>
+      <textarea id="apduInput" aria-label="APDU or card data" spellcheck="false" placeholder="Paste a command or response APDU, a trace (lines starting with &gt; and &lt;), a reader / driver log, TLV, an ATR, ATS, ATQA/SAK, an ISO 14443 frame or a data element value"></textarea>
+      <p class="muted">Decodes ISO/IEC 7816-3/-4, ISO/IEC 14443-3/-4, GlobalPlatform and EMV (contact and contactless) structures, with tag names and bitmaps. Reader / driver logs: only the card traffic is decoded; choose other channels below. Hex masked with X is decoded as 0. Ctrl+Enter decodes.</p>
+      <fieldset id="apduLogChannels" class="log-channels" hidden>
+        <legend>Log channels</legend>
+        <div id="apduLogGroups" class="log-groups"></div>
+      </fieldset>
+      <p id="apduLogSummary" class="log-summary" role="status" hidden></p>
       <div id="apduView" class="decode-view" hidden>
         <div id="apduOut" class="field-tree"></div>
         <aside id="apduHexPane" class="hex-pane" aria-label="Bytes of the decoded data">
@@ -354,9 +359,18 @@
             <label class="muted"><input type="checkbox" id="tlvNamed" checked> name and interpret tags</label>
             <button id="tlvDecodeBtn" class="primary">Decode</button>
             <button id="tlvFromInput">Use Convert input</button>
+            <label>Example
+              <select id="tlvExample">
+                <option value="">Choose...</option>
+              </select>
+            </label>
             <label class="muted"><input type="checkbox" id="tlvShowBytes" checked> show bytes</label>
           </div>
           <textarea id="tlvInput" aria-label="TLV data to decode (hex or Base64)" spellcheck="false" placeholder="6F1A840E315041592E5359532E4444463031A5088801025F2D02656E"></textarea>
+          <fieldset id="tlvLogChannels" class="log-channels" hidden>
+            <legend>Log channels</legend>
+            <div id="tlvLogGroups" class="log-groups"></div>
+          </fieldset>
         </div>
         <div>
           <h3>Encode (JSON structure)</h3>
@@ -370,6 +384,7 @@
           <textarea id="tlvEncoded" aria-labelledby="tlvEncodedLabel" readonly spellcheck="false"></textarea>
         </div>
       </div>
+      <p id="tlvLogSummary" class="log-summary" role="status" hidden></p>
       <div id="tlvView" class="decode-view" hidden>
         <div id="tlvTree" class="field-tree"></div>
         <aside id="tlvHexPane" class="hex-pane" aria-label="Bytes of the decoded TLV">
@@ -531,6 +546,9 @@ curl -X POST http://localhost:8080/api/download \
   <script src="lib/fieldtree.js"></script>
   <script src="lib/hexview.js"></script>
   <script src="lib/inspect.js"></script>
+  <script src="lib/masked.js"></script>
+  <script src="lib/trace-log.js"></script>
+  <script src="lib/trace-14443.js"></script>
   <script src="app.js"></script>
   <script src="lib/kaitai/KaitaiStream.js"></script>
   <script src="lib/kaitai/inflate.js"></script>

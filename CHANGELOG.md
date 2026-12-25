@@ -19,6 +19,8 @@ First versioned release. Everything runs in the browser; the server only serves 
 
 ### Decoders
 - APDU / card data: ISO 7816-4, ISO 14443, GlobalPlatform and EMV commands, responses and traces, TLV data elements and bitmap fields.
+- Raw reader logs and contactless frame captures (CSV) in the APDU and TLV tabs: only card APDUs and TLV values are decoded, with a summary of skipped lines and channel checkboxes to include more. I-blocks are unwrapped, chained frames joined, polling collapsed and card response times shown.
+- Masked values (X) are decoded and marked, including masks shorter than the declared length.
 - ISO 8583 messages: headers, TPDU, MTI, bitmaps, all 128 data elements, and DE 55 as an EMV tree.
 - BER-TLV decoder and encoder.
 - ASN.1 / DER: certificates, CSRs, CRLs and keys, with fingerprints and expiry warnings.
