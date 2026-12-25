@@ -161,6 +161,8 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          provenance: mode=max
+          sbom: true
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -174,3 +176,59 @@ jobs:
           repository: ${{ secrets.DOCKERHUB_USERNAME }}/dataformatconverter
           short-description: Data format converter via web based applications that can be deployed via local containers, totally offline.
           readme-filepath: ./README.md
+
+  release:
+    # On a version tag, publish a GitHub Release with the changelog section and an SBOM.
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extract release notes from CHANGELOG.md
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          ver="${TAG#v}"
+          awk -v ver="$ver" '
+            /^## / { if (found) exit; if (index($0, "[" ver "]")) { found=1; next } }
+            found { print }
+          ' CHANGELOG.md > release-notes.md
+          if [ ! -s release-notes.md ]; then echo "No CHANGELOG.md section for ${ver}"; exit 1; fi
+          owner="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          {
+            echo
+            echo "### Image"
+            echo
+            echo '```'
+            echo "docker pull ghcr.io/${owner}/${IMAGE_NAME}:${ver}"
+            echo '```'
+            echo
+            echo "Multi-arch (linux/amd64, linux/arm64), with SBOM and SLSA provenance attestations attached to the image."
+          } >> release-notes.md
+
+      - name: Generate SBOM for the release
+        run: |
+          owner="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          echo "IMAGE_REF=ghcr.io/${owner}/${IMAGE_NAME}:${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+
+      - name: SBOM (SPDX JSON)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE_REF }}
+          format: spdx-json
+          output: dataformatconverter-sbom.spdx.json
+          scan-type: image
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" --title "$TAG" --notes-file release-notes.md --verify-tag \
+            dataformatconverter-sbom.spdx.json

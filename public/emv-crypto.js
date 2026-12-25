@@ -153,9 +153,9 @@
     },
     {
       id: 'ac', title: 'ARQC / ARPC',
-      intro: 'Application cryptogram (ARQC, TC and AAC are computed the same way) over the transaction data (the CDOL1 data block) with the session key, and the issuer response cryptogram ARPC (method 1: TDES of ARQC xor ARC; method 2: MAC of ARQC || CSU || proprietary data, 4 bytes). "Build data" takes TLV (tags 9F02 9F03 9F1A 95 5F2A 9A 9C 9F37 82 9F36 9F10) and joins the values in that order.',
+      intro: 'Application cryptogram (ARQC, TC and AAC are computed the same way) over the transaction data (the CDOL1 data block) with the session key, and the issuer response cryptogram ARPC (method 1: TDES of ARQC xor ARC; method 2: MAC of ARQC || CSU || proprietary data, 4 bytes). "Build data" takes TLV (tags 9F02 9F03 9F1A 95 5F2A 9A 9C 9F37 82 9F36 9F10) and joins the values in that order. The AES variant follows EMV Book 2 but has not been checked against official test vectors; the TDES derivations are cross-checked with an independent implementation only.',
       fields: [
-        ['alg', 'Key type', 'select', { options: [['tdes', 'TDES'], ['aes', 'AES (AES-CMAC, ARQC = leftmost 8 bytes)']] }],
+        ['alg', 'Key type', 'select', { options: [['tdes', 'TDES'], ['aes', 'AES (AES-CMAC, ARQC = leftmost 8 bytes; unverified)']] }],
         ['mac', 'MAC algorithm (TDES)', 'select', { options: [['m3', 'ISO 9797-1 alg. 3 (retail MAC, EMV)'], ['m1', 'ISO 9797-1 alg. 1 (TDES CBC-MAC)']], showIf: (v) => v.alg !== 'aes' }],
         ['padding', 'Padding (TDES)', 'select', { options: PAD, showIf: (v) => v.alg !== 'aes' }],
         ['sk', 'Session key', 'key'],

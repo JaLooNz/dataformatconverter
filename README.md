@@ -2,7 +2,7 @@
 
 Data format converter via web based applications that can be deployed via local containers, totally offline.
 
-A small web app with no dependencies for working with binary data. Paste hex, binary, Base64, JSON or text and convert between formats. You can edit bytes in a hex editor, decode smart card APDUs and EMV / GlobalPlatform / ISO 7816 / ISO 14443 data elements bit by bit, decode and encode BER-TLV, format or minify JSON, and download the result as a file. The page loads nothing from the internet, and all conversion and decoding runs in your browser.
+A small web app with no dependencies for working with binary data. Paste hex, binary, Base64, Base32, percent-encoded, JSON or text (or gzip, CBOR and MessagePack bytes) and convert between formats. You can edit bytes in a hex editor, decode smart card APDUs and EMV / GlobalPlatform / ISO 7816 / ISO 14443 data elements bit by bit, decode and encode BER-TLV, format or minify JSON, and download the result as a file. The page loads nothing from the internet, and all conversion and decoding runs in your browser.
 
 ![APDU trace decoded field by field](docs/screenshots/apdu-trace.png)
 
@@ -35,6 +35,17 @@ Rows are the input format, columns the output. ⇄ means both directions (conver
 ¹ Only when the bytes are valid UTF-8 JSON. JSON is reformatted from its tokens, so big numbers (`12345678901234567890`), `1.0`, escapes and duplicate keys are kept exactly. Duplicate keys and numbers JavaScript would round are reported.
 ² `[{"tag":"6F","children":[{"tag":"84","value":"A0000000031010"},{"tag":"50","text":"VISA"}]}]`; see [TLV encoder format](#tlv-encoder-format).
 
+More encodings in the Convert tab (choose them as the input format, or in the **Encode as** pane for output):
+
+| Encoding | Input (→ bytes) | Output (bytes →) | Notes |
+| --- | --- | --- | --- |
+| **Base32 / Base32hex** (RFC 4648 §6/§7) | ⇄ | ⇄ | Case-insensitive decode, padding optional; output padding is a checkbox |
+| **Base64url** (RFC 4648 §5) | ⇄ | ⇄ | Unpadded output by default; padded or unpadded input |
+| **Percent-encoding** (RFC 3986) | ⇄ | ⇄ | Everything except `A-Z a-z 0-9 - . _ ~` becomes `%XX`; optional form encoding (`+` is a space); a bad `%XX` is reported with its position |
+| **gzip / zlib / raw deflate** (RFC 1952 / 1950 / 1951) | → decompress (hex / Base64 input, or the loaded file) | → compress (`CompressionStream`, stored blocks as a fallback) | gzip FNAME / MTIME / OS and CRC32 + ISIZE checks, zlib Adler-32 check, concatenated members; output capped at 64 MiB (decompression bombs are refused) |
+| **CBOR** (RFC 8949) | → JSON view | JSON → CBOR | View: tags as `{"tag": n, "value": …}`, byte strings as `"h'…'"`, bignums and 64-bit integers exact, `undefined` / simple values labelled, indefinite lengths; encoding uses the shortest float that round-trips |
+| **MessagePack** | → JSON view | JSON → MessagePack | Ext types as `{"ext": type, "data": "hex"}`, timestamps (ext -1) decoded, bin as `"h'…'"`, int64 / uint64 exact |
+
 Input formats are detected automatically, or you can choose one by hand. When short input is ambiguous (for example `cafe` could be hex or text), the candidates are shown as buttons with confidences so you can pick one. Hex input may contain spaces, `:`, `,`, `-`, newlines and `0x` prefixes.
 
 ### Card and protocol decoders (decode only →)
@@ -60,7 +71,7 @@ Where a meaning is payment-scheme proprietary or edition-dependent, it is labell
 
 ## Features
 
-- **Convert**: auto-detects or lets you choose the input format and shows the same bytes as hex, Base64 (standard or URL-safe), binary, UTF-8 text and pretty-printed JSON. Large files (MBs) are shown as previews with "Show all" and full-size Copy.
+- **Convert**: auto-detects or lets you choose the input format and shows the same bytes as hex, Base64 (standard or URL-safe), binary, UTF-8 text and pretty-printed JSON. Also Base32 / Base32hex, Base64url, percent-encoding, gzip / zlib / deflate (decompress and compress) and CBOR / MessagePack (JSON view and encoding from JSON); see the table above. Large files (MBs) are shown as previews with "Show all" and full-size Copy.
 - **Hex editor**: offset, hex and ASCII columns; overwrite and insert modes, undo/redo, go-to-offset, paging for large buffers. Edits flow back to the Convert tab.
 - **Compare**: side-by-side byte diff of two inputs (hex, Base64, binary, text, a file or the buffer). Aligned mode (Myers diff, `public/lib/diff.js`) shows changed, inserted and deleted bytes with gaps; positional mode compares the same offsets. Synchronised, virtualised hex + ASCII panes handle several MB, with a summary, Next / Previous difference (n / p) and a clickable list of difference ranges. Very different inputs fall back to positional, and the summary says so.
 - **APDU / Card**: the decoders above, with auto-detect (it lists the alternatives), a decoder picker, single data elements by tag, and built-in examples.
@@ -143,6 +154,15 @@ Each build is also scanned with [Trivy](https://trivy.dev/): results go to the r
 
 Tags: `latest` (default branch), `sha-<commit>`, and `1.2.3` / `1.2` for `v1.2.3` git tags. Pull requests build the image but don't push it.
 
+## Releases
+
+Versions are listed in [CHANGELOG.md](CHANGELOG.md). Pushing a tag such as `v1.0.0` runs the full pipeline, publishes the image as `1.0.0` and `1.0` (plus `latest` from `main`), and creates a GitHub Release with the changelog section and an SPDX SBOM. Every published image carries SBOM and SLSA provenance attestations:
+
+```sh
+docker buildx imagetools inspect ghcr.io/jaloonz/dataformatconverter:1.0.0 --format '{{ json .SBOM }}'
+docker buildx imagetools inspect ghcr.io/jaloonz/dataformatconverter:1.0.0 --format '{{ json .Provenance }}'
+```
+
 ## Security
 
 - The page loads nothing from other origins and runs under a strict Content-Security-Policy (`script-src 'self'`, no inline code, `frame-ancestors 'none'`, `object-src 'none'`, `base-uri 'none'`).
@@ -214,6 +234,7 @@ server.js            Node HTTP server (static files, /api/download, /healthz)
 public/index.html    UI
 public/app.js        UI logic
 public/lib/codec.js  Conversion, TLV and JSON functions (shared by browser and server)
+public/lib/binenc.js       gzip / zlib / deflate, CBOR and MessagePack (Convert tab; inflate from lib/kaitai/inflate.js)
 public/lib/decode-util.js  Field model and bitmap helpers for the card decoders
 public/lib/dec-core.js     ISO 7816-3/-4 core: APDU parsing, status words, ATR, traces, module registry
 public/lib/dec-emv.js      EMV data elements, bitmaps and commands

@@ -1,0 +1,34 @@
+# Changelog
+
+All notable changes to this project are recorded here. Versions follow [Semantic Versioning](https://semver.org/). Pushing a tag `vX.Y.Z` publishes images tagged `X.Y.Z` and `X.Y`, and a GitHub Release with the matching section below.
+
+## [1.0.0] - 2026-12-25
+
+First versioned release. Everything runs in the browser; the server only serves the page and the optional download endpoint.
+
+### Converters and editors
+- Convert between text, hex, binary, Base64, Base64url, Base32, Base32hex and percent-encoding, with format auto-detection.
+- gzip, zlib and raw deflate decode (with header and checksum details) and encode; CBOR and MessagePack to and from JSON.
+- Hex editor with insert and overwrite modes, undo, range selection, checksums, hashes and a data inspector.
+- Compare tab: side-by-side byte diff with changed, inserted and deleted bytes marked.
+- JSON formatter, minifier and validator that keeps numbers and duplicate keys exactly as written.
+- Download as `application/octet-stream` (or another safe type) inline or as an attachment, in the browser or through the server.
+- Drop or paste a file on any tab; it opens in the best-fitting tab.
+
+### Decoders
+- APDU / card data: ISO 7816-4, ISO 14443, GlobalPlatform and EMV commands, responses and traces, TLV data elements and bitmap fields.
+- ISO 8583 messages: headers, TPDU, MTI, bitmaps, all 128 data elements, and DE 55 as an EMV tree.
+- BER-TLV decoder and encoder.
+- ASN.1 / DER: certificates, CSRs, CRLs and keys, with fingerprints and expiry warnings.
+- Structure tab: 76 binary formats through Kaitai Struct, parsed in a Web Worker.
+- Every decoded field is linked to its bytes in the hex view.
+
+### EMV crypto helpers (test keys only)
+- DES, TDES and AES; ISO 9797-1 MAC algorithms 1 and 3; AES and TDES CMAC; key check values; ICC master key and session key derivation; ARQC / ARPC; ISO 9564 PIN blocks; CVV.
+- Keys are never stored or sent anywhere.
+- DES, AES, CMAC, KCV and CVV results match published test vectors. EMV key derivation and TDES ARQC/ARPC are cross-checked against an independent implementation, not official EMV test vectors. **The AES variant of ARQC/ARPC has not been verified against any test vectors.**
+
+### Packaging and CI
+- Distroless, non-root Node.js 22 image (Debian 13) for linux/amd64 and linux/arm64, pinned by digest, with a health check.
+- Unit tests, Playwright browser tests and an axe accessibility scan on every build; Trivy image scan that fails on fixable critical or high issues.
+- Images published to ghcr.io (and Docker Hub when its secrets are set) with SBOM and SLSA provenance attestations; Renovate configuration for dependency updates.
