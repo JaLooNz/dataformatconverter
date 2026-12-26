@@ -13,6 +13,8 @@ Files:
 | `public/lib/dec-gp.js` | GlobalPlatform agent | pushes onto `DecoderModules` |
 | `public/lib/dec-14443.js` | ISO 14443 agent | pushes onto `DecoderModules` |
 | `public/lib/dec-c8.js` | EMV Kernel 8 | pushes onto `DecoderModules` (after `dec-emv.js`, whose helpers it reuses) |
+| `public/lib/emv-oda.js` | EMV agent | `EmvOda` (used by `dec-emv.js` `annotate`; needs `rsa.js`, `ecc.js`, `hashes.js`) |
+| `public/lib/capk-store.js` | UI | `CapkStore` (stored CA public keys, import / export) |
 
 Read `public/lib/codec.js` and `public/lib/decode-util.js` first; use their helpers rather than re-implementing hex/BCD/bitmap code.
 
@@ -173,6 +175,18 @@ d.parseCommand(bytes, opts?)      -> cmd        // opts as decodeCommand; insNam
 d.findCommands(cla, ins)          -> [{ moduleId, name, cla, score }]   // CLA/INS only
 d.findCommands(cmdBytes, opts?)   -> [{ moduleId, name, cla, score }]   // ranked with match()
 ```
+
+### CA public keys and the `annotate` hook
+
+`decodeTrace(input, opts)` and `describeTlv(bytes, undefined, opts)` take `opts.capk = (rid, index) => key | null` (the key model of `public/lib/capk-store.js`: `{ rid, index, type: 'rsa' | 'ecc', modulus, exponent, suite, pub, label, expiry, expired, checksumStatus }`) and `opts.now` (a `Date`, for expiry checks; default today). With `opts.capk` the core calls every module's optional hook after the whole input is decoded:
+
+```js
+annotate(info, { capk, now, kernel }) -> Field | null
+// info = { kind: 'trace', exchanges: [{ n, cmd, cmdField, resp /* bytes incl. SW */, respField }], fields }
+//      | { kind: 'tlv', bytes, fields }
+```
+
+The hook may add child fields to `info.fields` (without byte positions) and returns a summary root field or null. A trace's summary goes first, a TLV string's last. `dec-emv.js` implements it with `public/lib/emv-oda.js` (offline data authentication: issuer / ICC certificates, SDA, DDA, CDA, fDDA, XDA). Without `opts.capk` nothing changes.
 
 ### Trace entries
 

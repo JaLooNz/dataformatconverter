@@ -2323,14 +2323,23 @@
     }
 
     // opts.kernel: decode with this contactless kernel's meanings ('8', 'C-8', '2', ...; 'auto' = detect).
+    // opts.capk: (rid, index) => CA public key | null; certificates and signatures in the data are then
+    // checked (annotate hook) and a summary root field is added.
     function describeTlv(input, parentTag, opts) {
       let bytes;
       try { bytes = toBytes(input); } catch (e) { return [errField('TLV error', e.message)]; }
       const k = kernelOf(opts);
+      let out;
+      let spec = kscope;
       if (k || !kscope) {
-        return inKernel(k || detectSpec({ history: [], command: null, data: bytes }), function () { return describeTlvBytes(bytes, parentTag); });
+        spec = k || detectSpec({ history: [], command: null, data: bytes });
+        out = inKernel(spec, function () { return describeTlvBytes(bytes, parentTag); });
+      } else out = describeTlvBytes(bytes, parentTag);
+      if (opts && typeof opts.capk === 'function' && !parentTag) {
+        const ks = spec && typeof spec === 'object' ? spec : kspec(spec);
+        runAnnotate({ kind: 'tlv', bytes: bytes, fields: out }, opts, ks ? ks.kernel : null, out);
       }
-      return describeTlvBytes(bytes, parentTag);
+      return out;
     }
 
     function describeTlvBytes(bytes, parentTag) {
@@ -2534,6 +2543,21 @@
     //     command gets a "no response" line.
     //   opts.unmask(hexWithX, 'command'|'response'|'auto') -> { hex, masks }  (masked.js)
     //   opts.mark(field, masks)  marks masked fields; opts.notice(masks) -> top-level field
+    // Module hook after a whole trace / TLV string is decoded (dec-emv.js: offline data authentication
+    // with the CA public keys of opts.capk). A module returns a summary root field or null and may add
+    // child fields to the decoded fields.
+    function runAnnotate(info, o, kernel, out) {
+      for (const m of tagOrder) {
+        if (typeof m.annotate !== 'function') continue;
+        try {
+          const r = m.annotate(info, { capk: o.capk, now: o.now, kernel: kernel });
+          if (r) out.push(r);
+        } catch (e) {
+          out.push(errField('Offline data authentication', 'Internal error: ' + e.message));
+        }
+      }
+    }
+
     function decodeTrace(input, opts) {
       const o = opts || {};
       const out = [];
@@ -2544,6 +2568,7 @@
       let chainOrig = null; // command whose response continued with 61XX
       const history = []; // parsed commands so far (ctx.history for match / decode)
       const allMasks = [];
+      const exchanges = []; // { n, cmd, cmdField, resp, respField } for the annotate hook (opts.capk)
 
       function srcText(src) {
         if (!src) return '';
@@ -2607,6 +2632,7 @@
           history.push(cmd);
           f.name = 'Command ' + n + ': ' + (cmd.insName || 'Unknown INS ' + H(cmd.ins == null ? 0 : cmd.ins));
           finish(f, e);
+          exchanges.push({ n: n, cmd: cmd, cmdField: f, resp: null, respField: null });
           let ctxCmd = cmd;
           if (cmd.ins === 0xc0 && chainOrig) ctxCmd = chainOrig;
           else chainOrig = null;
@@ -2622,6 +2648,11 @@
           f.name = (pending ? 'Response ' + pending.n : 'Response (no command)') + ': ' + swText;
           if (pending && ctxCmd !== pending.cmd) appendNote(f, 'Decoded as the continuation of ' + (ctxCmd.insName || 'the previous command') + '.');
           finish(f, e);
+          if (pending) {
+            const x = exchanges[exchanges.length - 1];
+            // A GET RESPONSE continuation counts as the response of the command it continues.
+            if (x && x.n === pending.n) Object.assign(x, { cmd: ctxCmd || x.cmd, resp: b, respField: f });
+          }
           if (b.length >= 2 && b[b.length - 2] === 0x61) chainOrig = ctxCmd;
           else chainOrig = null;
           pending = null;
@@ -2663,6 +2694,13 @@
           last = e.dir;
           step(e);
         }
+      }
+      if (typeof o.capk === 'function' && exchanges.length) {
+        const last = exchanges[exchanges.length - 1].cmd;
+        // The summary goes first, so it is seen before the (long) list of commands.
+        const extra = [];
+        runAnnotate({ kind: 'trace', exchanges: exchanges, fields: out }, o, cmdKernel(last).kernel, extra);
+        out.unshift.apply(out, extra);
       }
       if (allMasks.length && typeof o.notice === 'function') {
         try { out.unshift(o.notice(allMasks)); } catch (err) { /* optional */ }

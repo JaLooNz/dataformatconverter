@@ -672,3 +672,43 @@ header { position: relative; }
 .cr-table th, .cr-table td { padding: 3px 8px; text-align: left; vertical-align: top; border-top: 1px solid var(--border); }
 .cr-table th[scope=row] { white-space: nowrap; font-weight: 600; }
 .cr-table .cr-mono { font-family: var(--mono); overflow-wrap: anywhere; word-break: break-all; }
+
+/* EMV CA public keys dialog (capk-ui.js), opened from the APDU / Card and TLV tabs */
+.capk-dialog {
+  width: min(860px, calc(100vw - 24px)); max-height: calc(100vh - 48px); overflow: auto;
+  background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 16px 18px;
+}
+.capk-dialog::backdrop { background: rgba(0, 0, 0, .45); }
+.capk-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.capk-head h2 { flex: 1; font-size: 16px; margin: 0; }
+.capk-sub { font-size: 14px; margin: 12px 0 6px; }
+.capk-explain, .capk-note { margin: 6px 0; }
+.capk-note:empty, .capk-msg:empty { display: none; }
+.capk-list, .capk-report { list-style: none; margin: 0 0 8px; padding: 0; }
+.capk-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; padding: 8px 0; border-top: 1px solid var(--border); }
+.capk-item-main { overflow-wrap: anywhere; }
+.capk-item-meta { grid-column: 1; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.capk-item-btns { grid-column: 2; grid-row: 1 / span 2; display: flex; gap: 6px; align-items: center; }
+.capk-item-btns button { min-height: 28px; min-width: 44px; padding: 3px 10px; }
+.capk-bad { color: var(--error); font-weight: 600; }
+.capk-warn { color: var(--warn); font-weight: 600; }
+.capk-sec { margin: 10px 0; border: 1px solid var(--border); border-radius: 6px; padding: 6px 12px; }
+.capk-sec > summary { font-weight: 600; cursor: pointer; min-height: 24px; }
+.capk-form { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: flex-end; margin-top: 8px; }
+.capk-form label { display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
+.capk-form label[hidden] { display: none; }
+.capk-wide { flex-basis: 100%; }
+.capk-form .capk-wide textarea, .capk-sec textarea { min-height: 60px; width: 100%; box-sizing: border-box; }
+.capk-dialog .mono { font-family: var(--mono); }
+.capk-msg { margin: 0; overflow-wrap: anywhere; }
+.capk-msg.error { color: var(--error); }
+.capk-preview { margin-top: 8px; }
+.capk-report li { font: 12px/1.4 var(--mono); overflow-wrap: anywhere; padding: 2px 0; }
+button.danger { border-color: var(--error); color: var(--error); }
+.capk-offer { margin: 0 0 10px; padding: 6px 10px; border-left: 3px solid var(--focus); background: var(--panel); }
+.capk-dialog label { text-align: left; }
+.capk-sec > label.capk-wide { display: flex; flex-direction: column; gap: 3px; font-size: 13px; margin: 6px 0; }
+.capk-form label > input, .capk-form label > select { align-self: flex-start; }
+.capk-form label.capk-wide > input { align-self: stretch; }
+.capk-form label, .capk-sec > label.capk-wide { align-items: flex-start; }
+.capk-form label.capk-wide > textarea, .capk-sec > label.capk-wide > textarea { align-self: stretch; }

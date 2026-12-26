@@ -433,6 +433,7 @@
             <option value="generic">Generic EMV</option>
           </select>
         </label>
+        <button type="button" id="apduCapkBtn" class="capk-open" aria-haspopup="dialog" title="EMV CA public keys stored in this browser, used to recover certificates and check signatures">CA keys (0)</button>
         <button id="apduDecodeBtn" class="primary">Decode</button>
         <label>Example
           <select id="apduExample">
@@ -443,6 +444,8 @@
         <label class="muted"><input type="checkbox" id="apduAllBits"> show unset bits</label>
         <label class="muted"><input type="checkbox" id="apduShowBytes" checked> show bytes</label>
       </div>
+      <p id="apduCapkOffer" class="capk-offer" hidden>This example uses a made-up CA public key (A000000999 / 92) that is not stored.
+        <button type="button" id="apduCapkAdd">Add the example's test CA key</button></p>
       <textarea id="apduInput" aria-label="APDU or card data" spellcheck="false" placeholder="Paste a command or response APDU, a trace (lines starting with &gt; and &lt;), a reader / driver log, TLV, an ATR, ATS, ATQA/SAK, an ISO 14443 frame or a data element value"></textarea>
       <p class="muted">Decodes ISO/IEC 7816-3/-4, ISO/IEC 14443-3/-4, GlobalPlatform and EMV (contact and contactless) structures, with tag names and bitmaps. Reader / driver logs: only the card traffic is decoded; choose other channels below. Hex masked with X is decoded as 0. Ctrl+Enter decodes.</p>
       <fieldset id="apduLogChannels" class="log-channels" hidden>
@@ -543,6 +546,7 @@
                 <option value="generic">Generic EMV</option>
               </select>
             </label>
+            <button type="button" id="tlvCapkBtn" class="capk-open" aria-haspopup="dialog" title="EMV CA public keys stored in this browser, used to recover certificates and check signatures">CA keys (0)</button>
             <button id="tlvDecodeBtn" class="primary">Decode</button>
             <button id="tlvFromInput">Use Convert input</button>
             <label>Example
@@ -783,6 +787,87 @@ curl -X POST http://localhost:8080/api/download \
     <p class="muted">Version <span id="appVersion"></span></p>
   </footer>
 
+  <!-- EMV CA public keys (capk-ui.js); opened from the APDU / Card and TLV tabs -->
+  <dialog id="capkDialog" class="capk-dialog" aria-labelledby="capkTitle">
+    <div class="capk-head">
+      <h2 id="capkTitle">EMV CA public keys</h2>
+      <button type="button" id="capkClose">Close</button>
+    </div>
+    <p id="capkExplain" class="capk-explain">These keys are kept in this browser's local storage on this device (nothing is sent anywhere) and are stored only when you add or import a key. They are public keys: nothing secret. The APDU / Card and TLV tabs use them to recover issuer and ICC certificates and to check SDA, DDA, CDA and XDA signatures. Use test keys you trust; do not rely on keys copied from unknown sources.</p>
+    <p id="capkNote" class="capk-note" role="status" aria-live="polite"></p>
+    <h3 class="capk-sub">Stored keys (<span id="capkCount">0</span>)</h3>
+    <p id="capkEmpty" class="muted">No CA keys stored.</p>
+    <ul id="capkList" class="capk-list"></ul>
+    <div class="row capk-actions">
+      <button type="button" id="capkExport">Export JSON</button>
+      <button type="button" id="capkClearAll">Clear all</button>
+      <button type="button" id="capkClearConfirm" class="danger" hidden>Yes, delete all stored keys</button>
+    </div>
+    <details id="capkAddBox" class="capk-sec">
+      <summary id="capkFormTitle">Add a key</summary>
+      <div class="capk-form">
+        <label>Algorithm
+          <select id="capkType">
+            <option value="rsa">RSA</option>
+            <option value="ecc">ECC</option>
+          </select>
+        </label>
+        <label>RID (5 bytes) <input id="capkRid" class="mono" placeholder="A000000999" spellcheck="false" autocomplete="off"></label>
+        <label>Index <input id="capkIndex" class="small mono" placeholder="92" spellcheck="false" autocomplete="off"></label>
+        <label class="capk-rsa">Exponent <input id="capkExponent" class="small mono" placeholder="03" spellcheck="false" autocomplete="off"></label>
+        <label class="capk-ecc" hidden>Suite
+          <select id="capkSuite">
+            <option value="10">10 EC-SDSA, SHA-256, P-256</option>
+            <option value="11">11 EC-SDSA, SHA-512, P-521</option>
+            <option value="12">12 EC-SDSA, SHA-3 256, P-256</option>
+            <option value="13">13 EC-SDSA, SHA-3 512, P-521</option>
+            <option value="80">80 SM2-DSA, SM3, SM2-P256</option>
+          </select>
+        </label>
+        <label class="capk-wide capk-rsa">Modulus (hex) <textarea id="capkModulus" class="mono" spellcheck="false" rows="3"></textarea></label>
+        <label class="capk-wide capk-ecc" hidden>Public key (04||X||Y, 02/03||X or X, hex) <textarea id="capkPub" class="mono" spellcheck="false" rows="3"></textarea></label>
+        <label>Check sum (optional) <input id="capkChecksum" class="mono" spellcheck="false" autocomplete="off"></label>
+        <label>Expiry (optional) <input id="capkExpiry" placeholder="2030-12-31" autocomplete="off"></label>
+        <label>Key type
+          <select id="capkKind">
+            <option value="">Not set</option>
+            <option value="test">Test</option>
+            <option value="live">Live</option>
+          </select>
+        </label>
+        <label class="capk-wide">Label (optional) <input id="capkLabel" autocomplete="off"></label>
+        <div class="row capk-wide">
+          <button type="button" id="capkSave" class="primary">Save key</button>
+          <button type="button" id="capkCancelEdit" hidden>Cancel edit</button>
+        </div>
+        <p id="capkFormMsg" class="capk-msg capk-wide" role="status" aria-live="polite"></p>
+      </div>
+    </details>
+    <details id="capkImportBox" class="capk-sec">
+      <summary>Import keys</summary>
+      <p class="muted">Paste a key list: a table copied from a web page such as EFTlab's CA public key list (tab separated, markdown / pipe or CSV), lines like <code>A000000999,92,&lt;modulus&gt;,03[,expiry][,checksum]</code>, JSON (an array or an exported file), XML (<code>&lt;CAPK&gt;&lt;RID&gt;…</code>) or terminal TLV (9F06, 9F22, DF02, DF04, DF03, DF05). Nothing is stored until you save the preview.</p>
+      <label class="capk-wide">Key list <textarea id="capkImportText" class="mono" spellcheck="false" rows="5"></textarea></label>
+      <div class="row">
+        <label class="file-btn">Open file…<input type="file" id="capkImportFile" class="visually-hidden" accept=".json,.txt,.csv,.tsv,.xml,.md,text/*,application/json"></label>
+        <button type="button" id="capkImportCheck">Preview import</button>
+      </div>
+      <div id="capkPreview" class="capk-preview" hidden>
+        <p id="capkPreviewSummary" role="status" aria-live="polite"></p>
+        <label id="capkDupWrap" hidden>Keys already stored
+          <select id="capkDupMode">
+            <option value="replace">Replace them</option>
+            <option value="skip">Keep the stored ones (skip)</option>
+          </select>
+        </label>
+        <ul id="capkPreviewList" class="capk-report"></ul>
+        <div class="row">
+          <button type="button" id="capkImportSave" class="primary">Save keys</button>
+          <button type="button" id="capkImportCancel">Cancel</button>
+        </div>
+      </div>
+    </details>
+  </dialog>
+
   <script src="lib/binenc.js"></script>
   <script src="lib/codec.js"></script>
   <script src="lib/decode-util.js"></script>
@@ -805,7 +890,13 @@ curl -X POST http://localhost:8080/api/download \
   <script src="lib/masked.js"></script>
   <script src="lib/trace-log.js"></script>
   <script src="lib/trace-14443.js"></script>
+  <script src="lib/hashes.js"></script>
+  <script src="lib/rsa.js"></script>
+  <script src="lib/ecc.js"></script>
+  <script src="lib/capk-store.js"></script>
+  <script src="lib/emv-oda.js"></script>
   <script src="app.js"></script>
+  <script src="capk-ui.js"></script>
   <script src="lib/kaitai/KaitaiStream.js"></script>
   <script src="lib/kaitai/inflate.js"></script>
   <script src="lib/kaitai/format-index.js"></script>
@@ -824,10 +915,7 @@ curl -X POST http://localhost:8080/api/download \
   <script src="lib/sevenzip.js"></script>
   <script src="lib/archive.js"></script>
   <script src="archive.js"></script>
-  <script src="lib/hashes.js"></script>
   <script src="lib/symcrypto.js"></script>
-  <script src="lib/rsa.js"></script>
-  <script src="lib/ecc.js"></script>
   <script src="crypto.js"></script>
   <script src="drop.js"></script>
   <script src="pwa.js"></script>

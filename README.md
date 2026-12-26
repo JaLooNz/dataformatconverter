@@ -151,6 +151,8 @@ The EMV decoders follow the EMV books in this order. Each kernel has its own mod
 | Contactless Book C-7: Kernel 7 (UnionPay) v2.11 | `dec-c7.js` | TTQ, CTQ, AIP, Card Authentication Related Data, offline balance, transaction log; GPO, GET DATA, READ RECORD of the log |
 | Contactless Book C-8: Kernel 8 v1.2 | `dec-c8.js` | Kernel and Card Qualifiers, Card Key Data, Data Envelopes, Card TVR, Cardholder Verification Decision, Outcome Parameter Set; relay resistance, READ DATA / WRITE DATA, encrypted `DA` records, GENERATE AC |
 
+**CA public keys and offline data authentication.** The *CA keys* button in the APDU / Card and TLV tabs opens a list of EMV CA public keys, kept in this browser's local storage (they are public keys; nothing is stored until you save one). Add keys one by one, or paste or load a list: tables copied from EFTlab's CA public key page (or similar), CSV, JSON, XML or terminal-configuration TLV, with a preview that checks each key's SHA-1 check sum and length. With a matching key (RID and CA index 8F), the decoders recover and check the issuer and ICC public key certificates (90, 9F46, 9F2D) and the signed data: SDA (93), DDA, CDA (the ICC dynamic number, CID, cryptogram and transaction data hash inside 9F4B), fDDA, and ECC / XDA certificates and signatures (EC-SDSA, SM2). Each check says valid, invalid, expired, or which data it still needs. The application cryptogram (9F26) is a symmetric MAC, so CA keys can't check it.
+
 **Kernel-specific meanings.** Some tags mean different things in different kernels. The *Kernel* select in the APDU / Card and TLV tabs chooses which meaning to show (Auto, Generic EMV, or Kernels 2 to 8). On Auto, the app works out the kernel from, in order:
 
 1. data or commands that only one kernel uses;
@@ -363,6 +365,8 @@ public/lib/hashes.js       Hash functions, HMAC, HKDF, PBKDF2
 public/lib/symcrypto.js    AES, TDES, DES, SM4 modes and MACs
 public/lib/rsa.js          RSA keys, encryption and signatures
 public/lib/ecc.js          Elliptic curves: ECDSA, EC-SDSA, SM2, ECDH, point formats (Crypto tab: public/crypto.js)
+public/lib/capk-store.js   EMV CA public key list (local storage, import formats); public/capk-ui.js is its dialog
+public/lib/emv-oda.js      Offline data authentication: certificate recovery, SDA / DDA / CDA / XDA checks
 public/lib/archive.js      ZIP, TAR and gzip read / write (Archive tab: public/archive.js)
 public/lib/sevenzip.js     7z reader and writer (LZMA / LZMA2 codec, BCJ / BCJ2 / Delta filters)
 public/history.js          Optional recent inputs history (localStorage, off by default)

@@ -2437,8 +2437,20 @@
 
   // ---------------------------------------------------------------- module
 
+  // Offline data authentication with stored CA public keys (emv-oda.js), run by dec-core.js after a trace
+  // or TLV string is decoded when the caller passes opts.capk.
+  let odaLib = null;
+  function oda() {
+    if (odaLib) return odaLib;
+    if (typeof module === 'object' && module.exports && typeof require === 'function') {
+      try { odaLib = require('./emv-oda.js'); } catch (e) { odaLib = null; }
+    } else if (typeof self !== 'undefined' && self.EmvOda) odaLib = self.EmvOda;
+    return odaLib;
+  }
+
   return {
     id: 'emv',
+    annotate: function (info, opts) { const O = oda(); return O ? O.annotate(info, opts) : null; },
     tags: TAGS,
     commands: COMMANDS,
     statusWords: {

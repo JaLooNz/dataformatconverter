@@ -96,6 +96,24 @@ const FILL = {
     await page.setInputFiles('#arAddFiles', [{ name: 'add.txt', mimeType: 'text/plain', buffer: Buffer.from('added') }]);
     await expect(page.locator('#arFiles li')).toHaveCount(1);
   },
+  // Dialogs opened from a tab (not tabs themselves): scanned by the dialog test below.
+  async capkDialog(page) {
+    // the CA keys dialog with a stored key, the add form open and an import preview with a skipped line
+    await openTab(page, 'apdu');
+    await page.click('#apduCapkBtn');
+    await expect(page.locator('#capkDialog')).toBeVisible();
+    await page.locator('#capkAddBox > summary').click();
+    await page.fill('#capkRid', 'A000000999');
+    await page.fill('#capkIndex', '92');
+    await page.fill('#capkModulus', 'C1'.repeat(127) + 'C3');
+    await page.fill('#capkChecksum', '00'.repeat(20));
+    await page.click('#capkSave');
+    await expect(page.locator('#capkList li')).toHaveCount(1);
+    await page.locator('#capkImportBox > summary').click();
+    await page.fill('#capkImportText', 'A000000999,93,' + 'D1'.repeat(127) + 'D3' + ',03\nA000000999,94');
+    await page.click('#capkImportCheck');
+    await expect(page.locator('#capkPreviewList li')).toHaveCount(2);
+  },
   async json(page) { await page.fill('#jsonText', '{"a":1,}'); await page.click('#jsonFormat'); await expect(page.locator('#jsonError')).not.toBeEmpty(); },
 };
 
@@ -137,6 +155,15 @@ for (const scheme of ['light', 'dark']) {
       }
       if (process.env.E2E_A11Y_LOG) console.log(JSON.stringify(testInfo.annotations, null, 1));
       expect(blocking, 'serious/critical axe violations by tab').toEqual({});
+    });
+
+    test('the CA keys dialog has no serious or critical axe violations', async ({ page }) => {
+      test.setTimeout(90000);
+      await page.goto('/');
+      await FILL.capkDialog(page);
+      await expect.poll(() => page.locator('#status').evaluate((e) => getComputedStyle(e).opacity), { timeout: 8000 }).toMatch(/^[01]$/);
+      const res = await new AxeBuilder({ page }).include('#capkDialog').withTags(TAGS).analyze();
+      expect(summarize(res.violations.filter((v) => BLOCKING.has(v.impact))), 'serious/critical axe violations in #capkDialog').toEqual([]);
     });
   });
 }
