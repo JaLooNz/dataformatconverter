@@ -29,6 +29,7 @@
       <button class="tab" data-tab="compare" role="tab" id="tabbtn-compare" aria-controls="tab-compare" aria-selected="false" tabindex="-1">Diff</button>
       <button class="tab" data-tab="apdu" role="tab" id="tabbtn-apdu" aria-controls="tab-apdu" aria-selected="false" tabindex="-1">APDU / Card</button>
       <button class="tab" data-tab="emvcrypto" role="tab" id="tabbtn-emvcrypto" aria-controls="tab-emvcrypto" aria-selected="false" tabindex="-1">EMV crypto</button>
+      <button class="tab" data-tab="crypto" role="tab" id="tabbtn-crypto" aria-controls="tab-crypto" aria-selected="false" tabindex="-1">Crypto</button>
       <button class="tab" data-tab="tlv" role="tab" id="tabbtn-tlv" aria-controls="tab-tlv" aria-selected="false" tabindex="-1">TLV</button>
       <button class="tab" data-tab="structure" role="tab" id="tabbtn-structure" aria-controls="tab-structure" aria-selected="false" tabindex="-1">Structure</button>
       <button class="tab" data-tab="archive" role="tab" id="tabbtn-archive" aria-controls="tab-archive" aria-selected="false" tabindex="-1">Archive</button>
@@ -470,6 +471,57 @@
       <div id="ecSections" class="ec-sections"></div>
     </section>
 
+    <!-- Crypto (crypto.js; lib/hashes.js, lib/symcrypto.js, lib/rsa.js, lib/ecc.js): the operation sections are built by the script -->
+    <section id="tab-crypto" class="panel" role="tabpanel" aria-labelledby="tabbtn-crypto" tabindex="0">
+      <h2 class="visually-hidden">Crypto</h2>
+      <div class="row ec-top">
+        <p class="ec-warning" id="crWarning"><strong>For testing; keys stay in this page.</strong> Keys, data and results are kept only in memory in this page: they are not stored, sent or logged, and History never records this tab. Clear keys empties every key and result.</p>
+        <button id="crClearKeys" type="button">Clear keys</button>
+        <span id="crClearStatus" class="muted" aria-live="polite"></span>
+      </div>
+      <fieldset class="cr-input" id="crInput">
+        <legend>Input data <span class="muted">(used by every operation below that takes data)</span></legend>
+        <fieldset class="cr-radios">
+          <legend>Source</legend>
+          <label><input type="radio" name="crSrc" id="crSrcTyped" value="typed" checked> Typed data</label>
+          <label><input type="radio" name="crSrc" id="crSrcBuf" value="buffer"> Working buffer</label>
+        </fieldset>
+        <div id="crTypedBox" class="cr-typed">
+          <label for="crInFmt">Format</label>
+          <select id="crInFmt">
+            <option value="hex">Hex</option>
+            <option value="text">Text (UTF-8)</option>
+            <option value="base64">Base64</option>
+          </select>
+          <label for="crIn" class="visually-hidden">Data</label>
+          <textarea id="crIn" class="cr-in" rows="3" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="Data: hex (spaces allowed), text or Base64"></textarea>
+        </div>
+        <div id="crBufBox" class="cr-buf" hidden>
+          <fieldset class="cr-radios">
+            <legend>Range</legend>
+            <label><input type="radio" name="crRange" id="crRangeAll" value="all" checked> Whole buffer</label>
+            <label><input type="radio" name="crRange" id="crRangeSel" value="sel"> Hex editor selection</label>
+            <label><input type="radio" name="crRange" id="crRangeOff" value="off"> Offset and length</label>
+          </fieldset>
+          <div id="crOffBox" class="row cr-off" hidden>
+            <label for="crOff">Offset</label>
+            <input type="text" id="crOff" class="small" value="0" spellcheck="false" autocomplete="off" aria-describedby="crNumHint">
+            <label for="crLen">Length</label>
+            <input type="text" id="crLen" class="small" spellcheck="false" autocomplete="off" aria-describedby="crNumHint">
+            <label for="crNumBase">Numbers in</label>
+            <select id="crNumBase">
+              <option value="hex">Hex</option>
+              <option value="dec">Decimal</option>
+            </select>
+            <span id="crNumHint" class="muted">Empty length = to the end of the buffer; 0x prefix allowed in hex.</span>
+          </div>
+        </div>
+        <p id="crInErr" class="field-error" role="alert"></p>
+        <p id="crInInfo" class="cr-info" aria-live="polite"></p>
+      </fieldset>
+      <div id="crOps" class="ec-sections cr-ops"></div>
+    </section>
+
     <!-- TLV -->
     <section id="tab-tlv" class="panel" role="tabpanel" aria-labelledby="tabbtn-tlv" tabindex="0">
       <h2 class="visually-hidden">TLV</h2>
@@ -772,6 +824,11 @@ curl -X POST http://localhost:8080/api/download \
   <script src="lib/sevenzip.js"></script>
   <script src="lib/archive.js"></script>
   <script src="archive.js"></script>
+  <script src="lib/hashes.js"></script>
+  <script src="lib/symcrypto.js"></script>
+  <script src="lib/rsa.js"></script>
+  <script src="lib/ecc.js"></script>
+  <script src="crypto.js"></script>
   <script src="drop.js"></script>
   <script src="pwa.js"></script>
   <script src="history.js"></script>

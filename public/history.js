@@ -7,7 +7,7 @@
  * localStorage, on this device only: nothing is ever sent anywhere. Turning it
  * off removes the storage key. While it is off nothing is written at all.
  *
- * The EMV crypto tab (keys, PINs) and the Download tab are never recorded: the
+ * The EMV crypto and Crypto tabs (keys, PINs) and the Download tab are never recorded: the
  * core rejects them (DENY_TABS) and only accepts tabs on an allow-list, whatever
  * the caller passes.
  *
@@ -31,7 +31,7 @@
   const BUDGET = 2 * 1024 * 1024; // characters of the whole stored JSON
   const PREVIEW_LEN = 60;
   // Never recorded, even when add() is called directly.
-  const DENY_TABS = Object.freeze(['emvcrypto', 'download']);
+  const DENY_TABS = Object.freeze(['emvcrypto', 'crypto', 'download']);
   // The only tabs that can be recorded.
   const ALLOW_TABS = Object.freeze(['convert', 'hexeditor', 'compare', 'apdu', 'tlv', 'structure', 'asn1', 'json']);
   const KINDS = ['text', 'binary', 'pair'];
@@ -298,7 +298,7 @@
     const explain = el('p', 'muted hist-explain', 'Off by default. When on, the input of each action you run (Convert, Decode, Compare, Format, ' +
       'Parse, Encode, a file loaded into the hex editor) is stored only in this browser\'s localStorage on this device and is never sent anywhere. ' +
       'At most ' + MAX_ENTRIES + ' entries are kept, newest first; inputs over ' + (ENTRY_MAX / 1024) + ' KB are not remembered. ' +
-      'The EMV crypto and Download tabs are never recorded. Turning this off deletes everything stored.');
+      'The EMV crypto, Crypto and Download tabs are never recorded. Turning this off deletes everything stored.');
     explain.id = 'histExplain';
     const note = el('p', 'muted hist-note');
     note.id = 'histNote';

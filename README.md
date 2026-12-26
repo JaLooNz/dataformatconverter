@@ -13,6 +13,7 @@ Paste hex, Base64, binary, text or JSON, or drop in a file, and the app converts
 - [Conversions](#conversions)
 - [Card and payment decoders](#card-and-payment-decoders)
 - [Other decoders](#other-decoders)
+- [Crypto](#crypto)
 - [Archives](#archives)
 - [Install as an app / offline](#install-as-an-app--offline)
 - [Configuration](#configuration)
@@ -51,6 +52,7 @@ Binding to `127.0.0.1` keeps the app private to your machine. Use `-p 8080:8080`
 | **Diff** | Binary diff (side-by-side hex) or text diff (side by side or unified, with changed words marked and a unified diff to copy). Both detect moved blocks. |
 | **APDU / Card** | Decodes commands, responses, traces, reader logs and frame captures, bit by bit. See [Card and payment decoders](#card-and-payment-decoders). |
 | **EMV crypto** | DES / TDES / AES, MACs and CMAC, KCVs, EMV key derivation, ARQC / ARPC, PIN blocks and CVV, for **test keys only**. Keys are never stored or sent. |
+| **Crypto** | Hashes, encryption, MACs and signatures on typed data, the whole buffer, the hex editor selection or an offset and length, with the result usable as the buffer or written back over the range. See [Crypto](#crypto). For **test keys only**. |
 | **TLV** | BER-TLV decoder with tag names, and an encoder that builds TLV from JSON. |
 | **Structure** | Recognises file formats by their magic bytes and parses them with [Kaitai Struct](https://kaitai.io/) (76 formats: images, archives, executables, file systems, captures, fonts and more). |
 | **Archive** | Opens ZIP (including ZIP64), 7z, TAR, TAR.GZ / TGZ and gzip: lists the entries, checks CRCs, extracts single files or everything, and browses archives nested inside archives. Creates ZIP, TAR, TAR.GZ, gzip and 7z from your files. |
@@ -171,6 +173,18 @@ When the kernel is still unknown, you see the generic meaning plus an "In Kernel
 | --- | --- | --- |
 | ASN.1, certificates and keys | ITU-T X.690, RFC 5280, 2986, 5208/5958, 8017, 5915, 5652, 7292 | Every BER/DER element, OIDs with names, encapsulated DER. X.509 certificates (names, validity with expiry check, key type and size, extensions, fingerprints), CSRs, private and public keys, CRLs, PKCS#7/CMS and PKCS#12 |
 | File formats | Kaitai Struct format library | 76 formats, detected by magic bytes and parsed into named fields with byte ranges, in a Web Worker with time and size limits. See [public/lib/kaitai/README.md](public/lib/kaitai/README.md). |
+
+### Crypto
+
+All of it runs in the page in plain JavaScript, so it works offline and over plain HTTP. Keys stay in memory, are cleared when the page closes, and are never recorded by History. It isn't constant-time: use it for testing, not production keys.
+
+| Area | Algorithms |
+| --- | --- |
+| Hashes | MD5, SHA-1, SHA-224/256/384/512, SHA-512/224, SHA-512/256, SHA3-224/256/384/512, SHAKE128/256, SM3, RIPEMD-160; HMAC, HKDF, PBKDF2 |
+| Ciphers | AES-128/192/256, TDES (2 and 3 keys), DES, SM4 in ECB, CBC, CFB, CFB-8, OFB, CTR, plus GCM and CCM for AES and SM4; padding none, PKCS#7, ISO 9797-1 methods 1 and 2, X9.23, ISO 10126 |
+| MACs (generate and verify) | CMAC (AES, TDES, DES, SM4), CBC-MAC (ISO 9797-1 alg. 1), retail MAC (ISO 9797-1 alg. 3), HMAC with any hash, GMAC (AES, SM4) |
+| RSA (512 to 4096 bits) | Key generation, import and export (PKCS#1, PKCS#8, SPKI, JWK; PEM or DER); encryption raw, PKCS#1 v1.5, OAEP; signatures PKCS#1 v1.5, PSS, raw, ISO 9796-2 with message recovery (as in EMV certificates) |
+| ECC | P-192, P-224, P-256, P-384, P-521, secp256k1, brainpoolP256r1/384r1/512r1, SM2. ECDSA (random or RFC 6979 nonce, DER or raw), EC-SDSA as in EMV Book 2 (and the ISO/IEC 14888-3 variants), SM2 signatures with user ID and SM2 encryption (C1C3C2, C1C2C3, DER), ECDH; keys in SEC1, PKCS#8, SPKI; public points converted between uncompressed, compressed and x-only |
 
 ### Archives
 
@@ -345,6 +359,10 @@ public/lib/dec-asn1.js     ASN.1 BER/DER parser, PEM, X.509 / PKCS describer (AS
 public/lib/diff.js         Byte diff (Myers O(ND) with limits, positional mode, moved blocks) (Diff tab: public/diff.js)
 public/lib/textdiff.js     Line diff, changed words, moved blocks, unified diff
 public/lib/textenc.js      Character encodings and line endings (Text tab: public/text.js)
+public/lib/hashes.js       Hash functions, HMAC, HKDF, PBKDF2
+public/lib/symcrypto.js    AES, TDES, DES, SM4 modes and MACs
+public/lib/rsa.js          RSA keys, encryption and signatures
+public/lib/ecc.js          Elliptic curves: ECDSA, EC-SDSA, SM2, ECDH, point formats (Crypto tab: public/crypto.js)
 public/lib/archive.js      ZIP, TAR and gzip read / write (Archive tab: public/archive.js)
 public/lib/sevenzip.js     7z reader and writer (LZMA / LZMA2 codec, BCJ / BCJ2 / Delta filters)
 public/history.js          Optional recent inputs history (localStorage, off by default)

@@ -156,13 +156,15 @@ test('empty and invalid inputs are not stored', () => {
   assert.deepStrictEqual(h.list(), []);
 });
 
-test('deny-list: EMV crypto (and Download) are never stored, even when add() is called directly', () => {
+test('deny-list: EMV crypto, Crypto (and Download) are never stored, even when add() is called directly', () => {
   const { h, storage } = make();
   h.enable();
   const before = storage.writes;
   assert.ok(H.DENY_TABS.includes('emvcrypto'));
+  assert.ok(H.DENY_TABS.includes('crypto'));
   assert.ok(H.DENY_TABS.includes('download'));
-  for (const tab of ['emvcrypto', 'download', 'EMVCRYPTO', 'unknown', '', undefined, null, 7]) {
+  assert.ok(!H.ALLOW_TABS.includes('crypto'));
+  for (const tab of ['emvcrypto', 'crypto', 'download', 'EMVCRYPTO', 'unknown', '', undefined, null, 7]) {
     assert.deepStrictEqual(h.add({ tab, kind: 'text', data: '0123456789ABCDEFFEDCBA9876543210' }), { ok: false, reason: 'denied' }, String(tab));
   }
   assert.strictEqual(h.add({ tab: 'emvcrypto', kind: 'binary', data: new Uint8Array([1, 2, 3]) }).reason, 'denied');
@@ -172,6 +174,8 @@ test('deny-list: EMV crypto (and Download) are never stored, even when add() is 
   h.disable();
   assert.strictEqual(h.add({ tab: 'emvcrypto', kind: 'text', data: 'k' }).reason, 'denied');
   assert.strictEqual(H.isDenied('emvcrypto'), true);
+  assert.strictEqual(H.isDenied('crypto'), true);
+  assert.strictEqual(h.add({ tab: 'crypto', kind: 'binary', data: new Uint8Array([1, 2, 3]) }).reason, 'denied');
   assert.strictEqual(H.isDenied('convert'), false);
 });
 

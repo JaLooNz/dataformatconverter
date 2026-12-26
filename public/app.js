@@ -145,6 +145,8 @@
   window.AppBuffer = {
     get: () => bytes,
     name: () => bufferName, // file name of the buffer, when it was loaded from a file
+    // The hex editor's selected range { start, end (exclusive) }, or null when nothing is selected.
+    selection() { const r = getRange(); return r ? { start: r.start, end: r.end } : null; },
     // Same path as a file load or TLV encode: views are marked dirty and the Convert input
     // is rewritten from the buffer (when small) the next time it is shown.
     set(u8, source) {

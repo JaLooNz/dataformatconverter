@@ -46,6 +46,34 @@ const FILL = {
     }
     await expect(page.locator('#ec-cvv-out-cvv')).toHaveValue('561');
   },
+  async crypto(page) {
+    // buffer range input, every section open, a digest table, a valid and an invalid verdict, converted points
+    await page.check('#crSrcBuf');
+    await page.check('#crRangeOff');
+    await page.fill('#crOff', '1');
+    await page.fill('#crLen', '4');
+    for (const d of await page.locator('#tab-crypto details.cr-sec').all()) {
+      if (!(await d.evaluate((e) => e.open))) await d.locator('> summary').click();
+    }
+    await page.selectOption('#cr-hash-alg', 'all');
+    await page.click('#cr-hash-do-run');
+    await expect(page.locator('#cr-hash-table tbody tr').first()).toBeVisible();
+    await page.fill('#cr-mac-key', '2b7e151628aed2a6abf7158809cf4f3c');
+    await page.fill('#cr-mac-expected', '00112233');
+    await page.click('#cr-mac-do-verify');
+    await expect(page.locator('#cr-mac-out-verdict')).toHaveText(/^Invalid/);
+    await page.click('#cr-eckey-do-gen');
+    await page.click('#cr-ecsig-do-sign');
+    await page.click('#cr-ecsig-do-verify');
+    await expect(page.locator('#cr-ecsig-out-verdict')).toHaveText(/^Valid/);
+    await page.click('#cr-ecpoint-do-usepub');
+    await page.click('#cr-ecpoint-do-convert');
+    await expect(page.locator('#cr-ecpoint-out-compressed')).not.toHaveValue('');
+    await page.fill('#cr-sym-key', '00');
+    await page.click('#cr-sym-do-enc');
+    await expect(page.locator('#cr-sym-error')).not.toHaveText('');
+    await expect.poll(() => page.locator('#status').evaluate((e) => getComputedStyle(e).opacity), { timeout: 8000 }).toBe('0');
+  },
   async text(page) {
     // invalid input bytes, an unrepresentable character and a converted output
     await page.selectOption('#txInFmt', 'hex');
@@ -83,6 +111,7 @@ for (const scheme of ['light', 'dark']) {
     test.use({ colorScheme: scheme });
 
     test('every tab has no serious or critical axe violations', async ({ page }, testInfo) => {
+      test.setTimeout(90000); // one axe scan per tab, plus the FILL recipes
       await page.goto('/');
       await convertInput(page, '00 11 22 33 44 55 66 77', 'hex');
       const tabs = await listTabs(page);
