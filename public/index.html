@@ -304,6 +304,12 @@
           <select id="apduMode"></select>
         </label>
         <label id="apduTagWrap" hidden>Tag <input id="apduTag" class="small" placeholder="95"></label>
+        <label>Kernel
+          <select id="apduKernel" title="Contactless kernel for tags whose meaning depends on it (e.g. AIP 82, TVR 95); Auto detects it from the trace">
+            <option value="auto">Auto</option>
+            <option value="generic">Generic EMV</option>
+          </select>
+        </label>
         <button id="apduDecodeBtn" class="primary">Decode</button>
         <label>Example
           <select id="apduExample">
@@ -360,8 +366,7 @@
             <label class="muted">Kernel
               <select id="tlvKernel" title="Contactless kernel for tags whose meaning depends on it (e.g. AIP 82, TVR 95)">
                 <option value="auto">Auto</option>
-                <option value="2">C-2</option>
-                <option value="8">C-8</option>
+                <option value="generic">Generic EMV</option>
               </select>
             </label>
             <button id="tlvDecodeBtn" class="primary">Decode</button>
@@ -546,6 +551,12 @@ curl -X POST http://localhost:8080/api/download \
   <script src="lib/decode-util.js"></script>
   <script src="lib/dec-emv.js"></script>
   <script src="lib/dec-c8.js"></script>
+  <script src="lib/dec-c2.js"></script>
+  <script src="lib/dec-c3.js"></script>
+  <script src="lib/dec-c4.js"></script>
+  <script src="lib/dec-c5.js"></script>
+  <script src="lib/dec-c6.js"></script>
+  <script src="lib/dec-c7.js"></script>
   <script src="lib/dec-gp.js"></script>
   <script src="lib/dec-14443.js"></script>
   <script src="lib/dec-8583.js"></script>

@@ -1730,39 +1730,137 @@
 
     // ---- contactless kernel context
     // Some tags mean different things in different contactless kernels (e.g. AIP '82' or TVR '95' in
-    // Kernel 8). A module lists those under kernelTags[kernelId][tag]. While a decode runs, `kscope`
-    // holds the kernel in effect ({ kernel: '8' } or { kernel: null } = unknown); the kernel comes from
-    // an explicit opts.kernel, else from the modules' detectKernel({ history, command, data }).
+    // Kernel 8). A kernel module lists those under kernelTags[kernelId][tag]. While a decode runs,
+    // `kscope` holds the kernel in effect: { kernel: '8' | null, generic, basis }. `generic` = the
+    // caller chose plain EMV meanings (no kernel overrides, no "In Kernel N" notes); `basis` says how
+    // the kernel was found ('option', 'module', 'ppse' or 'rid'). The kernel comes from opts.kernel,
+    // else from the modules' detectKernel({ history, command, data }), else from the core detector
+    // (PPSE Kernel Identifier 9F2A of the selected AID, then the AID's RID as a heuristic).
     let kscope = null;
+    const GENERIC = 'generic';
     function normKernel(k) {
       if (k == null) return null;
       const s = String(k).trim().toUpperCase().replace(/^(KERNEL|C-?|K)\s*/, '').replace(/^0+(?=\d)/, '');
+      if (/^(GENERIC|GENERIC EMV|EMV|NONE)$/.test(s)) return GENERIC;
       return s && s !== 'AUTO' ? s : null;
     }
     function kernelOf(opts) { return opts && opts.kernel != null ? normKernel(opts.kernel) : null; }
+    function kspec(k, basis) {
+      if (k && typeof k === 'object') return k;
+      if (k === GENERIC) return { kernel: null, generic: true, basis: 'option' };
+      return { kernel: k || null, generic: false, basis: k ? (basis || 'option') : null };
+    }
     function inKernel(k, fn) {
       const prev = kscope;
-      kscope = { kernel: k || null };
+      kscope = kspec(k);
       try { return fn(); } finally { kscope = prev; }
     }
-    function detectKernel(info) {
+    // Run fn with opts.kernel in effect when the caller gave one.
+    function withKernelOpt(opts, fn) {
+      const k = kernelOf(opts);
+      return k ? inKernel(k, fn) : fn();
+    }
+
+    // Core kernel detector (all kernels). Entry Point: the PPSE directory entry of the selected AID
+    // may carry a Kernel Identifier 9F2A (EMV Contactless Book B 3.3.2); without one, the default
+    // kernel follows the AID's payment system. The RID mapping below is a heuristic only.
+    const PPSE_NAME = '325041592E5359532E4444463031';
+    const PSE_NAME = '315041592E5359532E4444463031';
+    const RID_KERNELS = { A000000004: '2', A000000003: '3', A000000025: '4', A000000065: '5', A000000152: '6', A000000333: '7' };
+    function tlvNodesOf(bytes) {
+      if (!bytes || !bytes.length) return [];
+      return strictTlv(bytes) || parseTlvTolerant(bytes, 0, bytes.length, 0).nodes;
+    }
+    function walkNodes(nodes, fn) {
+      (nodes || []).forEach(function (n) { fn(n); if (n.children) walkNodes(n.children, fn); });
+    }
+    function kernelFromId(h) {
+      if (!h || h.length < 2) return null;
+      const b = parseInt(h.slice(0, 2), 16);
+      if (b >> 6) return null; // domestic kernels: no generic meaning here
+      return (b & 0x3f) ? String(b & 0x3f) : null;
+    }
+    function ppseEntries(nodes) {
+      const out = [];
+      walkNodes(nodes, function (n) {
+        if (n.tag !== '61' || !n.children) return;
+        const e = { aid: null, kernel: null };
+        n.children.forEach(function (c) {
+          if (c.tag === '4F') e.aid = c.value;
+          if (c.tag === '9F2A') e.kernel = kernelFromId(c.value);
+        });
+        if (e.aid) out.push(e);
+      });
+      return out;
+    }
+    function respDataOf(r) { return r && r.length > 2 ? r.subarray(0, r.length - 2) : null; }
+    function coreStep(st, c, data) {
+      if (!c || c.ins !== 0xa4 || c.p1 !== 0x04 || !c.data || !c.data.length) return st;
+      const name = hex(c.data);
+      if (name === PPSE_NAME) return { entries: ppseEntries(tlvNodesOf(data)), contact: false, aid: null };
+      if (name === PSE_NAME) return { entries: [], contact: true, aid: null };
+      let aid = name;
+      walkNodes(tlvNodesOf(data), function (n) { if (n.tag === '84' && n.value) aid = n.value; });
+      return { entries: st.entries, contact: st.contact, aid: aid };
+    }
+    function kernelForAid(st) {
+      if (!st.aid) return null;
+      const e = st.entries.filter(function (x) { return x.kernel && (x.aid === st.aid || st.aid.indexOf(x.aid) === 0 || x.aid.indexOf(st.aid) === 0); })[0];
+      if (e) return { kernel: e.kernel, generic: false, basis: 'ppse' };
+      if (st.contact) return null;
+      const k = RID_KERNELS[st.aid.slice(0, 10)];
+      return k ? { kernel: k, generic: false, basis: 'rid' } : null;
+    }
+    function coreDetect(info) {
+      const h = info.history || [];
+      if (info.command || h.length) {
+        let st = { entries: [], contact: false, aid: null };
+        h.forEach(function (c) { if (c && typeof c === 'object') st = coreStep(st, c, respDataOf(c.response)); });
+        if (info.command) st = coreStep(st, info.command, info.data);
+        return kernelForAid(st);
+      }
+      if (!info.data) return null;
+      const nodes = tlvNodesOf(info.data);
+      const ids = {};
+      const rids = {};
+      let contact = false;
+      walkNodes(nodes, function (n) {
+        if (n.tag === '9F2A') { const k = kernelFromId(n.value); if (k) ids[k] = true; }
+        if ((n.tag === '4F' || n.tag === '84') && n.value) {
+          if (n.value === PSE_NAME) contact = true;
+          const k = RID_KERNELS[n.value.slice(0, 10)];
+          if (k) rids[k] = true;
+        }
+      });
+      const ks = Object.keys(ids);
+      if (ks.length === 1) return { kernel: ks[0], generic: false, basis: 'ppse' };
+      const rs = Object.keys(rids);
+      if (!ks.length && !contact && rs.length === 1) return { kernel: rs[0], generic: false, basis: 'rid' };
+      return null;
+    }
+
+    // Kernel modules first (they know their own kernel best), then the core detector.
+    function detectSpec(info) {
       for (const m of domain) {
         if (typeof m.detectKernel !== 'function') continue;
         let k = null;
         try { k = normKernel(m.detectKernel(info)); } catch (e) { k = null; }
-        if (k) return k;
+        if (k && k !== GENERIC) return { kernel: k, generic: false, basis: 'module', by: m.id };
       }
-      return null;
+      let c = null;
+      try { c = coreDetect(info); } catch (e) { c = null; }
+      return c || { kernel: null, generic: false, basis: null };
     }
+    function detectKernel(info) { return detectSpec(info).kernel; }
     // Kernel for a parsed command: explicit option, the enclosing decode, or detection.
     function cmdKernel(cmd, data) {
-      if (cmd && cmd.kernelOpt) return cmd.kernelOpt;
-      if (kscope) return kscope.kernel;
-      return detectKernel({ history: cmd && Array.isArray(cmd.history) ? cmd.history : [], command: cmd || null, data: data || null });
+      if (cmd && cmd.kernelOpt) return kspec(cmd.kernelOpt);
+      if (kscope) return kscope;
+      return detectSpec({ history: cmd && Array.isArray(cmd.history) ? cmd.history : [], command: cmd || null, data: data || null });
     }
     // Kernel-specific meanings of `tag` other than the one in effect (only when the kernel is unknown).
     function kernelAlternatives(tag) {
-      if (kscope && kscope.kernel) return [];
+      if (kscope && (kscope.kernel || kscope.generic)) return [];
       const out = [];
       for (const m of tagOrder) {
         if (!m.kernelTags) continue;
@@ -1771,6 +1869,22 @@
         }
       }
       return out;
+    }
+    // Kernels that the loaded modules define meanings for (kernelTags keys and an optional `kernel` field).
+    function kernelList() {
+      const seen = {};
+      const out = [];
+      function add(k, m) {
+        const n = normKernel(k);
+        if (!n || n === GENERIC || seen[n]) return;
+        seen[n] = true;
+        out.push({ id: n, name: 'C-' + n, module: m.id, title: m.kernelName || m.name || m.id });
+      }
+      domain.forEach(function (m) {
+        if (m.kernel != null) [].concat(m.kernel).forEach(function (k) { add(k, m); });
+        if (m.kernelTags) Object.keys(m.kernelTags).forEach(function (k) { add(k, m); });
+      });
+      return out.sort(function (a, b) { return (parseInt(a.id, 10) || 99) - (parseInt(b.id, 10) || 99) || (a.id < b.id ? -1 : 1); });
     }
 
     function lookupTag(tag, parentTag) {
@@ -1909,7 +2023,7 @@
     }
 
     function ctxFor(cmd) {
-      return cmd ? Object.assign({}, baseCtx, { command: cmd, history: Array.isArray(cmd.history) ? cmd.history : [], kernel: cmdKernel(cmd) }) : baseCtx;
+      return cmd ? Object.assign({}, baseCtx, { command: cmd, history: Array.isArray(cmd.history) ? cmd.history : [], kernel: cmdKernel(cmd).kernel }) : baseCtx;
     }
 
     function insField(cmd, matches) {
@@ -2079,7 +2193,7 @@
       let cmd = null;
       try { cmd = asCmd(cmdIn); } catch (e) { cmd = null; }
       if (cmd && cmd.bytes && cmd.bytes.length < 4) cmd = null;
-      const k = kernelOf(opts) || (kscope ? kscope.kernel : cmdKernel(cmd, bytes.length > 2 ? bytes.subarray(0, bytes.length - 2) : null));
+      const k = kernelOf(opts) || (kscope || cmdKernel(cmd, bytes.length > 2 ? bytes.subarray(0, bytes.length - 2) : null));
       return inKernel(k, function () { return decodeResponseFor(bytes, cmd); });
     }
 
@@ -2180,6 +2294,9 @@
           f.value = '"' + U.ascii(value) + '"';
         }
       }
+      if (def && def.kernel && kscope && kscope.basis === 'rid') {
+        appendNote(f, 'Kernel ' + def.kernel + ' meaning: the kernel was assumed from the RID of the selected AID (a heuristic, not an Entry Point result); choose the kernel to override.');
+      }
       if (def && !def.contextOf) {
         kernelAlternatives(tag).forEach(function (a) {
           if (a.def.name === def.name && a.def.moduleId === def.moduleId) return;
@@ -2211,7 +2328,7 @@
       try { bytes = toBytes(input); } catch (e) { return [errField('TLV error', e.message)]; }
       const k = kernelOf(opts);
       if (k || !kscope) {
-        return inKernel(k || detectKernel({ history: [], command: null, data: bytes }), function () { return describeTlvBytes(bytes, parentTag); });
+        return inKernel(k || detectSpec({ history: [], command: null, data: bytes }), function () { return describeTlvBytes(bytes, parentTag); });
       }
       return describeTlvBytes(bytes, parentTag);
     }
@@ -2264,7 +2381,8 @@
       return null;
     }
 
-    function decodeAs(name, input) {
+    function decodeAs(name, input, opts) {
+      if (kernelOf(opts)) return withKernelOpt(opts, function () { return decodeAs(name, input); });
       const found = findDecoder(name);
       if (!found) return errField('Decoder', 'Unknown decoder "' + name + '"');
       try {
@@ -2292,7 +2410,8 @@
 
     // ---- auto
 
-    function decodeAuto(input) {
+    function decodeAuto(input, opts) {
+      if (kernelOf(opts)) return withKernelOpt(opts, function () { return decodeAuto(input); });
       let bytes;
       try { bytes = toBytes(input); } catch (e) { return errField('Input', e.message); }
       if (!bytes.length) return errField('Input', 'No data');
@@ -2472,7 +2591,8 @@
         }
         if (e.as || (isEntries && !e.dir)) {
           const b = bytesOf(e, 'auto');
-          const f = e.as && e.as !== 'auto' ? decodeAs(e.as, b) : decodeAuto(b);
+          const ko = { kernel: o.kernel };
+          const f = e.as && e.as !== 'auto' ? decodeAs(e.as, b, ko) : decodeAuto(b, ko);
           if (e.src && e.src.label && f.name && f.name.indexOf(e.src.label) === -1 && !e.as) f.name = e.src.label + ': ' + f.name;
           finish(f, e);
           return;
@@ -2554,6 +2674,8 @@
     const baseCtx = {
       Codec: Codec, U: U,
       get kernel() { return kscope ? kscope.kernel : null; },
+      // How the kernel in effect was found: 'option', 'module', 'ppse', 'rid' (heuristic) or null.
+      get kernelBasis() { return kscope ? (kscope.generic ? 'generic' : kscope.basis) : null; },
       describeTlv: describeTlv,
       lookupTag: lookupTag,
       describeElement: describeElement,
@@ -2581,6 +2703,17 @@
         try { if (i.data != null) i.data = toBytes(i.data); if (i.command) i.command = asCmd(i.command); } catch (e) { return null; }
         return detectKernel(i);
       },
+      // Same as detectKernel, with how it was found: { kernel, basis: 'module' | 'ppse' | 'rid' | null, by? }.
+      detectKernelInfo: function (info) {
+        const i = Object.assign({ history: [], command: null, data: null }, info || {});
+        try { if (i.data != null) i.data = toBytes(i.data); if (i.command) i.command = asCmd(i.command); } catch (e) { return { kernel: null, basis: null }; }
+        const r = detectSpec(i);
+        const out = { kernel: r.kernel, basis: r.basis };
+        if (r.by) out.by = r.by;
+        return out;
+      },
+      // Kernels the loaded modules define meanings for: [{ id: '8', name: 'C-8', module, title }].
+      kernels: kernelList,
       describeElement: describeElement,
       lookupTag: lookupTag,
       decodeAs: decodeAs,

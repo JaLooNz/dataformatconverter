@@ -73,12 +73,16 @@ Use `U.field(name, bytes, value, extra)` and `U.bitmapField(name, bytes, spec)`.
   // contextTags[parentTag][tag] = tag definition as above. Checked before `tags`.
   contextTags: { 'E3': { '9F70': { name: 'Life Cycle State', decode } } },
 
-  // Contactless kernels: tags whose meaning depends on the kernel (e.g. AIP '82' in Kernel 8).
+  // Contactless kernel modules (dec-c2.js ... dec-c8.js): see "Kernel modules" below.
+  kernel?: '3',                     // optional: the kernel this module is for (listed in the UI even without kernelTags)
+  kernelName?: 'EMV Contactless Book C-3',   // optional: tooltip in the UI kernel select
+  // Tags whose meaning depends on the kernel (e.g. AIP '82' in Kernel 8).
   // kernelTags[kernelId][tag] = tag definition. Used instead of `tags` when that kernel is in effect
   // (after contextTags). While the kernel is unknown the generic meaning is shown and the core adds a
   // note "In Kernel 8: <name> = <value> (<source>)." for each kernel-specific alternative.
   kernelTags?: { '8': { '82': { name: 'Application Interchange Profile', decode } } },
   // Kernel in effect, from trace context or data: return a kernel number as a string ('8', '2') or null.
+  // Return a kernel only when confident; null lets the next module and then the core detector decide.
   // info = { history: cmd[] (entries carry the response bytes as non-enumerable `response` in traces),
   //          command: cmd | null, data: Uint8Array | null (response data without SW, or a TLV string) }
   detectKernel?: (info) => string | null,
@@ -135,7 +139,8 @@ Use `U.field(name, bytes, value, extra)` and `U.bitmapField(name, bytes, spec)`.
   decodeResponse(bytes, cmd?) => Field           // full response APDU decode (data + SW)
   decodeAs(name, bytes) => Field                 // run a named decoder from any module
   command?: cmd                                  // set when decoding a response to a known command
-  kernel: string | null                          // contactless kernel in effect ('8', '2', ...) or null when unknown
+  kernel: string | null                          // contactless kernel in effect ('8', '2', ...) or null when unknown / Generic
+  kernelBasis: string | null                     // how it was found: 'option', 'module', 'ppse', 'rid' (heuristic), 'generic' or null
   history: cmd[]                                 // previous commands of a trace (parsed), most recent last; [] outside traces.
                                                  // Set for match(), decode() and decodeResponse(). Up to 64 entries.
 }
@@ -156,11 +161,13 @@ d.decodeCommand(bytes, opts?)    -> Field      // opts: { history: cmd[] | hex[]
 d.decodeResponse(bytes, cmd?)     -> Field
 d.decodeTrace(text, opts?)        -> Field[]   // multi-line trace, pairs commands with responses
 d.decodeTrace(entries, opts?)     -> Field[]   // pre-extracted log entries (see below)
-d.describeTlv(bytes, parentTag?, opts?) -> Field[]   // opts.kernel: '8' | 'C-8' | '2' | 'auto' (default: detect from the data)
-d.describeElement(tag, value)     -> Field
+d.describeTlv(bytes, parentTag?, opts?) -> Field[]   // opts.kernel: '8' | 'C-8' | '2' | 'generic' | 'auto' (default: detect from the data)
+d.describeElement(tag, value, parentTag?, opts?) -> Field   // opts.kernel as describeTlv (no detection without it)
 d.detectKernel({ history?, command?, data? }) -> string | null
-d.decodeAs(name, bytes)           -> Field
-d.decodeAuto(bytes)               -> Field     // best guess
+d.detectKernelInfo({ history?, command?, data? }) -> { kernel, basis: 'module' | 'ppse' | 'rid' | null, by? }
+d.kernels()                       -> [{ id: '8', name: 'C-8', module, title }]   // kernels the loaded modules define
+d.decodeAs(name, bytes, opts?)    -> Field     // opts.kernel as describeTlv
+d.decodeAuto(bytes, opts?)        -> Field     // best guess; opts.kernel as describeTlv
 d.listDecoders()                  -> [{ id, name }]   // for the UI mode selector (includes core ones: 'command', 'response', 'tlv', 'atr', ...)
 d.parseCommand(bytes, opts?)      -> cmd        // opts as decodeCommand; insName/moduleId use match() ranking
 d.findCommands(cla, ins)          -> [{ moduleId, name, cla, score }]   // CLA/INS only
@@ -175,7 +182,17 @@ d.findCommands(cmdBytes, opts?)   -> [{ moduleId, name, cla, score }]   // ranke
 { line, label, channel?, dir: 'C' | 'R' | null, hex, error?, as?, note?, responseTimeUs? }
 ```
 
-Contactless kernel: `decodeCommand` / `parseCommand` / `decodeTrace` take `opts.kernel` (and `decodeResponse(bytes, cmd, opts)` a third argument); without it the kernel comes from the modules' `detectKernel`. `decodeTrace` keeps each response on its history entry (non-enumerable `response`), so detection can use the PPSE Kernel Identifier (`9F2A`) of the selected AID.
+Contactless kernel: `decodeCommand` / `parseCommand` / `decodeTrace` take `opts.kernel` (and `decodeResponse(bytes, cmd, opts)` a third argument); without it the kernel is detected (see "Kernel modules"). `decodeTrace` keeps each response on its history entry (non-enumerable `response`), so detection can use the PPSE Kernel Identifier (`9F2A`) of the selected AID.
+
+### Kernel modules
+
+A contactless kernel module (`dec-c2.js` ... `dec-c8.js`; `dec-c8.js` is the reference) is an ordinary module that also has `kernelTags` (and optionally `kernel`, `kernelName`, `detectKernel`). `dec-emv.js` keeps the generic EMV (contact, Book 3 / Book 4) meaning of every tag; a kernel module overrides only the tags its kernel codes differently, under `kernelTags[id]`, and adds its own kernel-only tags to `tags`.
+
+- **Kernel in effect**, in order: `opts.kernel` (`'2'` ... `'8'`, `'C-3'`, `'Kernel 5'`, or `'generic'` = Generic EMV: no overrides and no notes); the enclosing decode (a response inherits its command's kernel); each module's `detectKernel(info)` in module order (a module answers only when confident, e.g. its own kernel-only data objects or commands); then the core detector.
+- **Core detector** (all kernels): the PPSE directory entry (`61`) of the selected AID with a Kernel Identifier `9F2A` (international kernels, short ID 1-63); else, for an AID selected outside a contact PSE (`1PAY.SYS.DDF01`), the RID: `A000000004` → 2, `A000000003` → 3, `A000000025` → 4, `A000000065` → 5, `A000000152` → 6, `A000000333` → 7. The RID mapping is a heuristic (a card can carry another kernel's AID, and a contact trace does not use a contactless kernel), so a tag decoded with a kernel override found this way gets the note "the kernel was assumed from the RID of the selected AID (a heuristic …)". For a TLV string without a trace: a single kernel in `9F2A`, else a single RID in `4F` / `84`.
+- **Kernel unknown**: the generic meaning, plus "In Kernel N: <name> = <value> (<source>)." for each loaded module that defines the tag under `kernelTags[N]`. Only loaded modules are listed.
+- **UI**: the *Kernel* select of the APDU / Card and TLV tabs lists Auto, Generic EMV and `d.kernels()` (each kernel whose module is loaded), and passes the choice as `opts.kernel`.
+- Commands: a kernel's commands use `match(cmd, ctx)` with `ctx.kernel` (see `dec-c8.js` `matchK8`: best in its kernel, an "Also:" alternative when unknown, excluded in another kernel).
 
 - `dir: 'C'` / `'R'` entries are paired exactly like trace lines (61XX chaining, `ctx.history`). A command followed by another command gets a "Response N: no response" warning field instead of being paired with the later response; so does a command left open at the end.
 - An entry with `as` is decoded with `decodeAs(as, bytes)` (`'auto'` = `decodeAuto`), as is one with no direction; neither affects the pairing. `as: null` means "do not decode": the entry is listed with its `note`.
@@ -186,7 +203,7 @@ ATR (`decodeAs('atr', ...)`): TS = 3B direct; TS = 3F inverse convention, decode
 
 ## Rules
 
-- Be accurate to the specifications (ISO/IEC 7816-3/-4, ISO/IEC 14443-3/-4, GlobalPlatform Card Spec 2.3.x, EMV 4.4 Books 1-4, EMV Contactless Books C-2/C-3/C-8). Where you are unsure of a meaning, say "RFU" or "proprietary" rather than invent one, and put the spec section in `source`/`note`.
+- Be accurate to the specifications (ISO/IEC 7816-3/-4, ISO/IEC 14443-3/-4, GlobalPlatform Card Spec 2.3.x, EMV 4.4 Books 1-4, EMV Contactless Books C-2 ... C-8). EMV data elements in `dec-emv.js` carry the Book 3 Annex A1 length rules; values outside them, or digits / characters that do not fit the format (n, cn, a, an, ans), give a `warn` with the rule in the note, never an error. Where you are unsure of a meaning, say "RFU" or "proprietary" rather than invent one, and put the spec section in `source`/`note`.
 - Uppercase hex everywhere. Tags as uppercase hex strings.
 - Only edit the files you own plus your own `test/dec-<id>.test.js`. Don't touch `codec.js`, `decode-util.js`, `server.js` or anything in `public/` that isn't yours. If you need a helper in `decode-util.js`, put a local one in your module instead.
 - `node --test test/*.test.js` must pass.

@@ -63,9 +63,11 @@ test('TVR bits', () => {
   assert.deepStrictEqual(t.value, 'Transaction exceeds floor limit');
   const t2 = emv.tags['95'].decode(H('8000040000'));
   assert.ok(setTexts(t2).includes('Offline data authentication was not performed'));
-  assert.ok(setTexts(t2).includes('Online PIN entered'));
+  // EMV 4.4 Book 3 Table 46: byte 3 b3 is "Online CVM captured" (Kernel 2 keeps "Online PIN entered")
+  assert.ok(setTexts(t2).includes('Online CVM captured'));
+  // byte 5 b2 is ECC key recovery failed in EMV 4.4; Kernel 2 uses b2-b1 for relay resistance
   const t3 = emv.tags['95'].decode(H('0000000002'));
-  assert.ok(t3.bits.some((r) => r.byte === 5 && r.mask === 0x03 && r.text === 'Relay resistance performed: RRP performed'));
+  assert.ok(setTexts(t3)[0].startsWith('ECC key recovery failed'));
   assert.strictEqual(emv.tags['95'].decode(H('00')).severity, 'error');
 });
 
@@ -100,7 +102,7 @@ test('CVM Results, CID, TSI, AUC, terminal capabilities', () => {
   assert.ok(setTexts(emv.tags['9F07'].decode(H('FF00'))).includes('Valid at ATMs'));
   const tc = setTexts(emv.tags['9F33'].decode(H('E0F8C8')));
   assert.deepStrictEqual(tc, ['Manual key entry', 'Magnetic stripe', 'IC with contacts', 'Plaintext PIN for ICC verification',
-    'Enciphered PIN for online verification', 'Signature (paper)', 'Enciphered PIN for offline verification', 'No CVM required', 'SDA', 'DDA', 'CDA']);
+    'Enciphered PIN for online verification', 'Signature (paper)', 'Enciphered PIN for offline verification (RSA ODE)', 'No CVM required', 'SDA', 'DDA', 'CDA']);
   assert.ok(setTexts(emv.tags['9F40'].decode(H('6000F0A001'))).includes('Code table 1'));
   assert.strictEqual(emv.tags['9F35'].decode(H('22')).value, '22: Merchant operated, Attended, offline with online capability');
   assert.strictEqual(emv.tags['9C'].decode(H('09')).value, '09: Goods and services with cash disbursement (purchase with cashback)');

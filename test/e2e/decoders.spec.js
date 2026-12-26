@@ -94,8 +94,27 @@ test.describe('TLV tab', () => {
     await expect(page.locator('#tlvTree')).toContainText('CDA supported');
     await page.selectOption('#tlvKernel', '8');
     await expect(page.locator('#tlvTree')).toContainText('Local authentication supported');
-    await page.selectOption('#tlvKernel', '2');
+    await page.selectOption('#tlvKernel', 'generic');
     await expect(page.locator('#tlvTree')).toContainText('CDA supported');
+    await expect(page.locator('#tlvTree')).not.toContainText('In Kernel 8');
+  });
+
+  test('kernel selects list Auto, Generic EMV and the loaded kernel modules; APDU tab passes the kernel', async ({ page }) => {
+    await page.goto('/#apdu');
+    const values = await page.locator('#apduKernel option').evaluateAll((os) => os.map((o) => o.value));
+    expect(values.slice(0, 2)).toEqual(['auto', 'generic']);
+    expect(values).toContain('8');
+    expect(await page.locator('#tlvKernel option').evaluateAll((os) => os.map((o) => o.value))).toEqual(values);
+    await page.selectOption('#apduMode', 'element');
+    await page.fill('#apduTag', '82');
+    await page.fill('#apduInput', '0109');
+    await page.click('#apduDecodeBtn');
+    await expect(page.locator('#apduOut')).toContainText('In Kernel 8');
+    await page.selectOption('#apduKernel', '8');
+    await expect(page.locator('#apduOut')).toContainText('Local authentication supported');
+    await page.selectOption('#apduKernel', 'generic');
+    await expect(page.locator('#apduOut')).toContainText('CDA supported');
+    await expect(page.locator('#apduOut')).not.toContainText('In Kernel 8');
   });
 
   test('raw (unnamed) mode and Base64 input', async ({ page }) => {

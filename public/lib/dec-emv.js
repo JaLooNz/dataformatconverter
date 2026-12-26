@@ -238,24 +238,26 @@
 
   const AIP_SPEC = [
     [
-      { mask: 0x80, rfu: true },
+      { mask: 0x80, text: 'XDA supported' },
       { mask: 0x40, text: 'SDA supported' },
       { mask: 0x20, text: 'DDA supported' },
       { mask: 0x10, text: 'Cardholder verification is supported' },
       { mask: 0x08, text: 'Terminal risk management is to be performed' },
       { mask: 0x04, text: 'Issuer authentication is supported' },
-      { mask: 0x02, text: 'On device cardholder verification is supported (contactless kernels; RFU for contact)' },
+      { mask: 0x02, text: 'On device cardholder verification is supported (bit reserved for the EMV contactless specifications)' },
       { mask: 0x01, text: 'CDA supported' },
     ],
     [
-      { mask: 0x80, text: 'Contactless: EMV mode is supported (Kernel 2) / MSD supported (Visa legacy)' },
-      { mask: 0x7E, rfu: true },
-      { mask: 0x01, text: 'Relay resistance protocol is supported (Kernel 2 / EMV 4.4)' },
+      { mask: 0x80, text: 'Contactless: EMV mode is supported (Kernel 2 / MSD for Visa legacy; bit reserved for the EMV contactless specifications)' },
+      { mask: 0x40, text: 'Reserved for the EMV contactless specifications (b7)' },
+      { mask: 0x20, text: 'Reserved for the EMV contactless specifications (b6)' },
+      { mask: 0x1E, rfu: true },
+      { mask: 0x01, text: 'Relay resistance protocol is supported (Kernel 2; bit reserved for the EMV contactless specifications)' },
     ],
   ];
   function decAip(bytes) {
     if (bytes.length !== 2) return err('AIP must be 2 bytes');
-    return bm(bytes, AIP_SPEC, { note: 'EMV Book 3 Annex C1; byte 2 b8/b1 per EMV Contactless Book C-2' });
+    return bm(bytes, AIP_SPEC, { note: 'EMV Book 3 Annex C1 Table 41 (EMV 4.4: byte 1 b8 XDA). Bits reserved for the contactless specifications are named as Kernel 2 uses them; a kernel module gives the exact kernel meaning.' });
   }
 
   const AUC_SPEC = [
@@ -289,7 +291,7 @@
       { mask: 0x08, text: 'DDA failed' },
       { mask: 0x04, text: 'CDA failed' },
       { mask: 0x02, text: 'SDA selected' },
-      { mask: 0x01, rfu: true },
+      { mask: 0x01, text: 'XDA selected' },
     ],
     [
       { mask: 0x80, text: 'ICC and terminal have different application versions' },
@@ -297,7 +299,9 @@
       { mask: 0x20, text: 'Application not yet effective' },
       { mask: 0x10, text: 'Requested service not allowed for card product' },
       { mask: 0x08, text: 'New card' },
-      { mask: 0x07, rfu: true },
+      { mask: 0x04, rfu: true },
+      { mask: 0x02, text: 'Biometric performed and successful' },
+      { mask: 0x01, text: 'Biometric template format not supported' },
     ],
     [
       { mask: 0x80, text: 'Cardholder verification was not successful' },
@@ -305,8 +309,9 @@
       { mask: 0x20, text: 'PIN Try Limit exceeded' },
       { mask: 0x10, text: 'PIN entry required and PIN pad not present or not working' },
       { mask: 0x08, text: 'PIN entry required, PIN pad present, but PIN was not entered' },
-      { mask: 0x04, text: 'Online PIN entered' },
-      { mask: 0x03, rfu: true },
+      { mask: 0x04, text: 'Online CVM captured' },
+      { mask: 0x02, text: 'Biometric required but biometric capture device not working' },
+      { mask: 0x01, text: 'Biometric required, capture device present, but biometric subtype entry was bypassed' },
     ],
     [
       { mask: 0x80, text: 'Transaction exceeds floor limit' },
@@ -314,21 +319,24 @@
       { mask: 0x20, text: 'Upper consecutive offline limit exceeded' },
       { mask: 0x10, text: 'Transaction selected randomly for online processing' },
       { mask: 0x08, text: 'Merchant forced transaction online' },
-      { mask: 0x07, rfu: true },
+      { mask: 0x04, text: 'Biometric Try Limit exceeded' },
+      { mask: 0x02, text: 'A selected biometric type not supported' },
+      { mask: 0x01, text: 'XDA signature verification failed' },
     ],
     [
       { mask: 0x80, text: 'Default TDOL used' },
       { mask: 0x40, text: 'Issuer authentication failed' },
       { mask: 0x20, text: 'Script processing failed before final GENERATE AC' },
       { mask: 0x10, text: 'Script processing failed after final GENERATE AC' },
-      { mask: 0x08, text: 'Relay resistance threshold exceeded' },
-      { mask: 0x04, text: 'Relay resistance time limits exceeded' },
-      { mask: 0x03, text: 'Relay resistance performed', values: { 0: 'Relay resistance protocol not supported', 1: 'RRP not performed', 2: 'RRP performed', 3: 'RFU' } },
+      { mask: 0x08, text: 'Reserved for the EMV contactless specifications (Kernel 2: relay resistance threshold exceeded)' },
+      { mask: 0x04, text: 'CA ECC key missing (Kernel 2: relay resistance time limits exceeded)' },
+      { mask: 0x02, text: 'ECC key recovery failed (Kernel 2: with b1, relay resistance performed)' },
+      { mask: 0x01, text: 'Reserved for the EMV contactless specifications (Kernel 2: with b2, relay resistance performed)' },
     ],
   ];
   function decTvr(bytes, what) {
     if (bytes.length !== 5) return err((what || 'TVR') + ' must be 5 bytes');
-    return bm(bytes, TVR_SPEC, { note: 'EMV Book 3 Annex C5 (byte 5 b4-b1: relay resistance, EMV 4.4 / C-2)' });
+    return bm(bytes, TVR_SPEC, { note: 'EMV Book 3 Annex C5 Table 46 (EMV 4.4: XDA, ECC and biometric bits). Byte 5 b4 and b1 are reserved for the contactless specifications; Kernel 2 uses b4-b1 for relay resistance (a kernel module gives the exact kernel meaning).' });
   }
   function decTvrLike(bytes) {
     const f = decTvr(bytes, 'Action code');
@@ -362,14 +370,24 @@
       0x03: 'Plaintext PIN verification performed by ICC and signature (paper)',
       0x04: 'Enciphered PIN verification performed by ICC',
       0x05: 'Enciphered PIN verification performed by ICC and signature (paper)',
+      0x06: 'Facial biometric verified offline (by ICC)',
+      0x07: 'Facial biometric verified online',
+      0x08: 'Finger biometric verified offline (by ICC)',
+      0x09: 'Finger biometric verified online',
+      0x0A: 'Palm biometric verified offline (by ICC)',
+      0x0B: 'Palm biometric verified online',
+      0x0C: 'Iris biometric verified offline (by ICC)',
+      0x0D: 'Iris biometric verified online',
+      0x0E: 'Voice biometric verified offline (by ICC)',
+      0x0F: 'Voice biometric verified online',
       0x1E: 'Signature (paper)',
       0x1F: 'No CVM required',
-      0x3F: 'RFU (in CVM Results: no CVM performed)',
+      0x3F: 'Not available for use (in CVM Results: no CVM performed)',
     };
     if (has(M, c)) return M[c];
     if (c >= 0x20 && c <= 0x2F) return 'Reserved for use by the individual payment systems';
     if (c >= 0x30 && c <= 0x3E) return 'Reserved for use by the issuer';
-    return 'RFU (EMV 4.4 assigns some values in 000110-011101 to biometric CVMs)';
+    return 'RFU (010000-011101 reserved for future use by EMV)';
   }
 
   const CVM_COND = {
@@ -410,6 +428,7 @@
 
   function decCvmList(bytes) {
     if (bytes.length < 8) return err('CVM List must contain Amount X (4) and Amount Y (4)');
+    if (bytes.length === 8) return { value: 'No CV rules', children: [U.field('Amount X', sub(bytes, 0, 4), amountBin(sub(bytes, 0, 4))), U.field('Amount Y', sub(bytes, 4, 8), amountBin(sub(bytes, 4, 8)))], severity: 'warn', note: 'CVM List is 10-252 bytes (EMV Book 3 Annex A1): at least one CV Rule is expected' };
     const children = [
       U.field('Amount X', sub(bytes, 0, 4), amountBin(sub(bytes, 0, 4)), { note: 'binary, in units of the application currency (implicit decimal per 9F44)' }),
       U.field('Amount Y', sub(bytes, 4, 8), amountBin(sub(bytes, 4, 8)), { note: 'binary, in units of the application currency (implicit decimal per 9F44)' }),
@@ -419,7 +438,7 @@
       n++;
       children.push(cvmRuleField('CV Rule ' + n, bytes[i], bytes[i + 1]));
     }
-    const out = { value: n + ' CV rule(s)', children: children, note: 'EMV Book 3 Annex C3, Book 4 6.3' };
+    const out = { value: n + ' CV rule(s)', children: children, note: 'EMV Book 3 Annex C3 (Tables 43-44), Book 4 6.3' };
     if ((bytes.length - 8) % 2) Object.assign(out, err('Odd number of bytes after Amount X/Y; trailing byte ignored'), { children: children });
     return out;
   }
@@ -435,7 +454,7 @@
         U.field('CVM Condition', [bytes[1]], cvmCondText(bytes[1])),
         U.field('CVM Result', [bytes[2]], has(R, bytes[2]) ? R[bytes[2]] : 'RFU'),
       ],
-      note: 'EMV Book 4 Annex A4',
+      note: 'EMV Book 4 Annex A4 (Table 33): byte 1 = 3F and byte 2 = 00 when no CVM was performed',
     };
   }
 
@@ -450,9 +469,11 @@
       { mask: 0x80, text: 'Plaintext PIN for ICC verification' },
       { mask: 0x40, text: 'Enciphered PIN for online verification' },
       { mask: 0x20, text: 'Signature (paper)' },
-      { mask: 0x10, text: 'Enciphered PIN for offline verification' },
+      { mask: 0x10, text: 'Enciphered PIN for offline verification (RSA ODE)' },
       { mask: 0x08, text: 'No CVM required' },
-      { mask: 0x07, rfu: true },
+      { mask: 0x04, text: 'Online biometric' },
+      { mask: 0x02, text: 'Offline biometric' },
+      { mask: 0x01, text: 'Enciphered PIN for offline verification (ECC ODE)' },
     ],
     [
       { mask: 0x80, text: 'SDA' },
@@ -460,12 +481,13 @@
       { mask: 0x20, text: 'Card capture' },
       { mask: 0x10, rfu: true },
       { mask: 0x08, text: 'CDA' },
-      { mask: 0x07, rfu: true },
+      { mask: 0x04, text: 'XDA' },
+      { mask: 0x03, rfu: true },
     ],
   ];
   function decTermCap(bytes) {
     if (bytes.length !== 3) return err('Terminal Capabilities must be 3 bytes');
-    return bm(bytes, TCAP_SPEC, { note: 'EMV Book 4 Annex A2 (byte 1 card data input, byte 2 CVM, byte 3 security)' });
+    return bm(bytes, TCAP_SPEC, { note: 'EMV Book 4 Annex A2 Tables 25-27 (byte 1 card data input, byte 2 CVM, byte 3 security; EMV 4.4 adds biometric, ECC ODE and XDA bits)' });
   }
 
   const ATCAP_SPEC = [
@@ -480,7 +502,7 @@
       { mask: 0x20, text: 'Command keys' }, { mask: 0x10, text: 'Function keys' }, { mask: 0x0F, rfu: true },
     ],
     [
-      { mask: 0x80, text: 'Print, attendant' }, { mask: 0x40, text: 'Print, cardholder' },
+      { mask: 0x80, text: 'Print or electronic, attendant' }, { mask: 0x40, text: 'Print or electronic, cardholder' },
       { mask: 0x20, text: 'Display, attendant' }, { mask: 0x10, text: 'Display, cardholder' },
       { mask: 0x0C, rfu: true }, { mask: 0x02, text: 'Code table 10' }, { mask: 0x01, text: 'Code table 9' },
     ],
@@ -492,7 +514,7 @@
   ];
   function decAddTermCap(bytes) {
     if (bytes.length !== 5) return err('Additional Terminal Capabilities must be 5 bytes');
-    return bm(bytes, ATCAP_SPEC, { note: 'EMV Book 4 Annex A3 (bytes 1-2 transaction type, 3 data input, 4-5 data output)' });
+    return bm(bytes, ATCAP_SPEC, { note: 'EMV Book 4 Annex A3 Tables 28-32 (bytes 1-2 transaction type, 3 data input, 4-5 data output; code table n = ISO/IEC 8859-n)' });
   }
 
   function decTermType(bytes) {
@@ -505,6 +527,7 @@
     if (bytes.length !== 1 || !has(OP, d[0]) || !has(ENV, d[1])) return err('Unknown terminal type ' + d + ' (EMV Book 4 Annex A1)', { value: d });
     const out = { value: d + ': ' + OP[d[0]] + ' operated, ' + ENV[d[1]], note: 'EMV Book 4 Annex A1' };
     if (d[0] === '3' && '123'.indexOf(d[1]) >= 0) { out.severity = 'warn'; out.note += '; cardholder operated terminals are unattended (34-36)'; }
+    if ('456'.indexOf(d[1]) >= 0 && d[0] === '1') out.note += '; an ATM when Additional Terminal Capabilities (9F40) byte 1 has the Cash bit';
     return out;
   }
 
@@ -888,6 +911,7 @@
       const def = lookup(ctx, it.tag);
       const f = U.field(def ? def.name : 'Unknown tag', sub(bytes, it.offset, it.end), 'length ' + it.length, { tag: it.tag });
       if (def && def.constructed) { f.severity = 'warn'; f.note = 'Constructed tag in a DOL (EMV Book 3 5.4: not allowed)'; }
+      else { const ln = dolLenNote(it.tag, it.length); if (ln) f.note = ln; }
       return f;
     });
     const out = { value: ch.length + ' data object(s), ' + total + ' bytes of related data', children: ch, note: 'EMV Book 3 5.4' };
@@ -1099,7 +1123,9 @@
 
   function decLogEntry(bytes) {
     if (bytes.length !== 2) return err('Log Entry must be 2 bytes');
-    return { value: 'SFI ' + bytes[0] + ', ' + bytes[1] + ' record(s)', note: 'EMV Book 3 Annex D (transaction log)' };
+    const out = { value: 'SFI ' + bytes[0] + ', ' + bytes[1] + ' record(s)', note: 'EMV Book 3 Annex D Table 53 (cyclic transaction log file, read with READ RECORD; record 1 = most recent)' };
+    if (bytes[0] < 11 || bytes[0] > 30) { out.severity = 'warn'; out.note += '; the log SFI must be 11-30'; }
+    return out;
   }
 
   function decTagList(bytes, ctx) {
@@ -1321,6 +1347,409 @@
     return null;
   }
 
+  // ---------------------------------------------------------------- EMV 4.4 Books 1-4 additions
+
+  const B1 = 'EMV Book 1';
+  const B2 = 'EMV Book 2';
+
+  // Account Type (Book 3 Annex G, Table 56)
+  const ACCOUNT_TYPES = { '00': 'Default - unspecified', '10': 'Savings', '20': 'Cheque/debit', '30': 'Credit' };
+  function decAccountType(b) {
+    const d = U.bcd(b);
+    if (has(ACCOUNT_TYPES, d)) return { value: d + ': ' + ACCOUNT_TYPES[d], note: 'EMV Book 3 Annex G' };
+    return { value: d + ': RFU', severity: 'warn', note: 'EMV Book 3 Annex G: only 00, 10, 20 and 30 are defined' };
+  }
+
+  // Merchant Category Code (ISO 18245): a few common codes plus the ISO range groups.
+  const MCC = {
+    '4111': 'Commuter transport, ferries', '4112': 'Passenger railways', '4121': 'Taxicabs and limousines', '4131': 'Bus lines',
+    '4784': 'Tolls and bridge fees', '4814': 'Telecommunication services', '4829': 'Wire transfers / money orders', '4900': 'Utilities',
+    '5045': 'Computers and peripherals', '5311': 'Department stores', '5411': 'Grocery stores, supermarkets', '5499': 'Miscellaneous food stores',
+    '5541': 'Service stations', '5542': 'Automated fuel dispensers', '5691': "Men's and women's clothing", '5732': 'Electronics stores',
+    '5812': 'Eating places, restaurants', '5813': 'Bars, taverns, night clubs', '5814': 'Fast food restaurants', '5912': 'Drug stores, pharmacies',
+    '5942': 'Book stores', '5999': 'Miscellaneous and specialty retail', '6010': 'Financial institutions: manual cash disbursements',
+    '6011': 'Financial institutions: automated cash disbursements (ATM)', '6012': 'Financial institutions: merchandise and services',
+    '6051': 'Non-financial institutions: quasi-cash', '6300': 'Insurance', '7011': 'Hotels, motels, resorts', '7230': 'Beauty and barber shops',
+    '7399': 'Business services', '7523': 'Parking lots and garages', '7832': 'Motion picture theatres', '7995': 'Betting, gambling',
+    '8011': 'Doctors', '8021': 'Dentists', '8062': 'Hospitals', '8220': 'Colleges, universities', '8398': 'Charitable organisations',
+    '9211': 'Court costs', '9222': 'Fines', '9311': 'Tax payments', '9399': 'Government services', '9402': 'Postal services',
+  };
+  const MCC_RANGES = [
+    [1, 1499, 'Agricultural services'], [1500, 2999, 'Contracted services'], [3000, 3299, 'Airlines'], [3300, 3499, 'Car rental'],
+    [3500, 3999, 'Lodging'], [4000, 4799, 'Transportation services'], [4800, 4999, 'Utility services'], [5000, 5599, 'Retail outlets'],
+    [5600, 5699, 'Clothing stores'], [5700, 7299, 'Miscellaneous stores'], [7300, 7999, 'Business services'],
+    [8000, 8999, 'Professional services and membership organisations'], [9000, 9999, 'Government services'],
+  ];
+  function decMcc(b) {
+    const d = U.bcd(b);
+    if (!/^\d{4}$/.test(d)) return err('Merchant Category Code is n4 (2 bytes BCD)', { value: d });
+    if (has(MCC, d)) return { value: d + ': ' + MCC[d], note: 'ISO 18245' };
+    const n = parseInt(d, 10);
+    const r = MCC_RANGES.filter(function (x) { return n >= x[0] && n <= x[1]; })[0];
+    return { value: d + (r ? ' (' + r[2] + ' range)' : ''), note: 'ISO 18245; individual codes are assigned by ISO 18245 and the payment systems' };
+  }
+
+  // RSA public key exponent (Book 2 B2.1: only 3 and 2^16 + 1 are allowed)
+  function decExponent(b) {
+    if (!b.length) return err('Empty exponent');
+    const n = U.uint(b);
+    if (n === 3 && (b.length === 1 || b.length === 3)) return { value: '3' };
+    if (n === 65537 && b.length === 3) return { value: '65537 (2^16 + 1)' };
+    return { value: b.length <= 6 ? String(n) : '0x' + U.hex(b), severity: 'warn', note: 'EMV Book 2 B2.1 allows only the exponents 3 and 2^16 + 1 (1 or 3 bytes)' };
+  }
+
+  function decRemainder(what) {
+    return function (b) {
+      return { value: b.length + ' byte(s)', note: 'Rightmost bytes of the ' + what + ' modulus that do not fit in its certificate (EMV Book 2 5.1 / 6.1); only present when the modulus is longer than the space in the certificate' };
+    };
+  }
+
+  function decCaIndex(b) {
+    if (b.length !== 1) return err('CA Public Key Index is 1 byte');
+    return { value: hx(b[0]) + ' (' + b[0] + ')', note: 'Selects, with the RID of the AID, the Certification Authority public key held by the terminal (EMV Book 2 5.1, 6.1; Book 3 Annex A1)' };
+  }
+
+  // Hash algorithm and algorithm suite indicators (Book 2 B2.3 Table 47, B2.4 Tables 48-49, B3)
+  const HASH_ALGS = { 0x01: 'SHA-1', 0x02: 'SHA-256', 0x03: 'SHA-512', 0x04: 'SHA-3 256 (assigned)', 0x05: 'SHA-3 512 (assigned)', 0x80: 'SM3' };
+  const HASH_LEN = { 0x01: 20, 0x02: 32, 0x03: 64, 0x04: 32, 0x05: 64, 0x80: 32 };
+  const SIG_SUITES = {
+    0x10: ['EC-SDSA, SHA-256, P-256', 32, 64], 0x11: ['EC-SDSA, SHA-512, P-521', 66, 130],
+    0x12: ['EC-SDSA, SHA-3 256, P-256 (assigned)', 32, 64], 0x13: ['EC-SDSA, SHA-3 512, P-521 (assigned)', 66, 130],
+    0x80: ['SM2-DSA, SM3, SM2-P256', 32, 64],
+  };
+  const ODE_SUITES = { 0x00: ['P-256, DH, EtM with AES', 32], 0x01: ['P-521, DH, EtM with AES', 66], 0x88: ['SM2-P256, DH, EtM with SM4', 32] };
+  function suiteText(t, b) { return t[b] ? "'" + hx(b) + "' " + t[b][0] : "'" + hx(b) + "' (unknown or proprietary)"; }
+
+  function bcdField(name, b, fmt) {
+    const d = U.bcd(b);
+    return U.field(name, b, fmt ? fmt(d) : d);
+  }
+  function yyyymmdd(d) { return /^\d{8}$/.test(d) ? d.slice(0, 4) + '-' + d.slice(4, 6) + '-' + d.slice(6, 8) : d; }
+
+  // Layout of the data recovered from an RSA certificate or signature (shown as a description; the
+  // recovery needs the signer's public key, which a decoder does not have).
+  function rsaLayout(title, rows, n) {
+    return U.field('Recovered data layout (' + title + ')', null, 'after RSA recovery with the ' + rows.key + ' public key', {
+      children: rows.items.map(function (r) { return U.field(r[0], null, r[1] + (r[2] ? ': ' + r[2] : '')); }),
+      note: 'Fields of the recovered data, in order; N = ' + n + ' bytes (this value\'s length = the signer\'s modulus length)',
+    });
+  }
+  const ISSUER_CERT_RSA = { key: 'Certification Authority', items: [
+    ['Recovered Data Header', '1 byte', "'6A'"], ['Certificate Format', '1 byte', "'02'"],
+    ['Issuer Identifier', '4 bytes cn 8', 'leftmost 3-8 PAN digits, F padded'], ['Certificate Expiration Date', '2 bytes n4', 'MMYY'],
+    ['Certificate Serial Number', '3 bytes'], ['Hash Algorithm Indicator', '1 byte', "'01' = SHA-1"],
+    ['Issuer Public Key Algorithm Indicator', '1 byte', "'01' = RSA"], ['Issuer Public Key Length', '1 byte', 'modulus length NI'],
+    ['Issuer Public Key Exponent Length', '1 byte'], ['Issuer Public Key or its leftmost digits', 'N - 36 bytes', "padded with 'BB' when shorter"],
+    ['Hash Result', '20 bytes'], ['Recovered Data Trailer', '1 byte', "'BC'"],
+  ] };
+  const ICC_CERT_RSA = { key: 'Issuer', items: [
+    ['Recovered Data Header', '1 byte', "'6A'"], ['Certificate Format', '1 byte', "'04'"],
+    ['Application PAN', '10 bytes cn 20', 'F padded'], ['Certificate Expiration Date', '2 bytes n4', 'MMYY'],
+    ['Certificate Serial Number', '3 bytes'], ['Hash Algorithm Indicator', '1 byte', "'01' = SHA-1"],
+    ['Public Key Algorithm Indicator', '1 byte', "'01' = RSA"], ['Public Key Length', '1 byte', 'modulus length'],
+    ['Public Key Exponent Length', '1 byte'], ['Public Key or its leftmost digits', 'N - 42 bytes', "padded with 'BB' when shorter"],
+    ['Hash Result', '20 bytes'], ['Recovered Data Trailer', '1 byte', "'BC'"],
+  ] };
+  const SSAD_RSA = { key: 'Issuer', items: [
+    ['Recovered Data Header', '1 byte', "'6A'"], ['Signed Data Format', '1 byte', "'03'"], ['Hash Algorithm Indicator', '1 byte', "'01' = SHA-1"],
+    ['Data Authentication Code', '2 bytes', 'issuer assigned, see 9F45'], ['Pad Pattern', 'N - 26 bytes', "'BB'"],
+    ['Hash Result', '20 bytes', 'over the static data to be authenticated'], ['Recovered Data Trailer', '1 byte', "'BC'"],
+  ] };
+  const SDAD_RSA = { key: 'ICC', items: [
+    ['Recovered Data Header', '1 byte', "'6A'"], ['Signed Data Format', '1 byte', "'05'"], ['Hash Algorithm Indicator', '1 byte', "'01' = SHA-1"],
+    ['ICC Dynamic Data Length', '1 byte', 'LDD'], ['ICC Dynamic Data', 'LDD bytes', 'DDA: starts with ICC Dynamic Number length + number; CDA: also CID (1), cryptogram (8), Transaction Data Hash Code (20)'],
+    ['Pad Pattern', 'N - LDD - 25 bytes', "'BB'"], ['Hash Result', '20 bytes'], ['Recovered Data Trailer', '1 byte', "'BC'"],
+  ] };
+
+  function rsaOpaque(b, layout, what, extra) {
+    const out = {
+      value: b.length + ' bytes (RSA, ' + (b.length * 8) + '-bit signer modulus)',
+      children: [rsaLayout(what, layout, b.length)],
+      note: extra || '',
+    };
+    if (b.length > 248) { out.severity = 'warn'; out.note = (out.note ? out.note + '; ' : '') + 'longer than the largest modulus EMV allows (248 bytes, Book 2 Table 43)'; }
+    if (!out.note) delete out.note;
+    return out;
+  }
+
+  // ECC Issuer Public Key Certificate (Book 2 12.3, Table 35): plain fields followed by the signature.
+  function eccIssuerCert(b) {
+    const ch = [];
+    let p = 0;
+    function take(name, n, fmt) {
+      if (p + n > b.length) { ch.push(U.field(name, sub(b, p), null, err('Truncated'))); p = b.length; return null; }
+      const v = sub(b, p, p + n);
+      p += n;
+      ch.push(fmt ? fmt(name, v) : U.field(name, v));
+      return v;
+    }
+    take('Issuer Certificate Format', 1, function (n, v) { return U.field(n, v, "'12' (ECC issuer certificate)"); });
+    take('Issuer Certificate Encoding', 1, function (n, v) { return U.field(n, v, v[0] === 0 ? "'00'" : hx(v[0]), v[0] ? { severity: 'warn', note: "Always '00' in this version" } : undefined); });
+    take('Issuer Identifier', 5, function (n, v) { return U.field(n, v, U.cn(v)); });
+    const suite = take('Issuer Public Key Algorithm Suite Indicator', 1, function (n, v) { return U.field(n, v, suiteText(SIG_SUITES, v[0])); });
+    take('Issuer Certificate Expiration Date', 4, function (n, v) { return bcdField(n, v, yyyymmdd); });
+    take('Issuer Certificate Serial Number', 3);
+    take('RID', 5, function (n, v) { const m = aidName(U.hex(v)); return U.field(n, v, m ? m.name : U.hex(v)); });
+    take('Certification Authority Public Key Index', 1);
+    const s = suite && SIG_SUITES[suite[0]];
+    const nField = s ? s[1] : 32;
+    take('Issuer Public Key (x-coordinate)', nField);
+    if (p < b.length) ch.push(U.field('Issuer Public Key Certificate Signature', sub(b, p), (b.length - p) + ' bytes', { note: 'Signature over the fields above, verified with the CA public key' }));
+    const out = { value: 'ECC issuer certificate' + (s ? ', ' + s[0] : ''), children: ch, note: 'EMV Book 2 12.3 Table 35 (XDA / ECC)' };
+    if (ch.some(function (c) { return c.severity === 'error'; })) out.severity = 'error';
+    return out;
+  }
+
+  // ECC ICC Public Key Certificate (Book 2 12.4, Table 36): 9F46 (signature suite) or 9F2D (ODE suite).
+  function eccIccCert(b, ode) {
+    const ch = [];
+    let p = 0;
+    function take(name, n, fmt) {
+      if (p + n > b.length) { ch.push(U.field(name, sub(b, p), null, err('Truncated'))); p = b.length; return null; }
+      const v = sub(b, p, p + n);
+      p += n;
+      ch.push(fmt ? fmt(name, v) : U.field(name, v));
+      return v;
+    }
+    const table = ode ? ODE_SUITES : SIG_SUITES;
+    take('ICC Certificate Format', 1, function (n, v) { return U.field(n, v, "'14' (ECC ICC certificate)"); });
+    take('ICC Certificate Encoding', 1, function (n, v) { return U.field(n, v, v[0] === 0 ? "'00'" : hx(v[0]), v[0] ? { severity: 'warn', note: "Always '00' in this version" } : undefined); });
+    const suite = take('ICC Public Key Algorithm Suite Indicator', 1, function (n, v) { return U.field(n, v, suiteText(table, v[0]), { note: ode ? 'ODE (encryption) suite, Book 2 Table 49' : 'Signature suite, Book 2 Table 48' }); });
+    take('ICC Certificate Expiration Date', 4, function (n, v) { return bcdField(n, v, yyyymmdd); });
+    take('ICC Certificate Expiration Time', 2, function (n, v) { return bcdField(n, v, function (d) { return /^\d{4}$/.test(d) ? d.slice(0, 2) + ':' + d.slice(2) + ' UTC' : d; }); });
+    take('ICC Certificate Serial Number', 6);
+    take('ICCD Hash Encoding', 1, function (n, v) { return U.field(n, v, v[0] === 0 ? "'00' (TLV encoding of the input)" : hx(v[0])); });
+    const ha = take('ICCD Hash Algorithm Indicator', 1, function (n, v) { return U.field(n, v, HASH_ALGS[v[0]] || 'unknown'); });
+    take('ICCD Hash', ha && HASH_LEN[ha[0]] ? HASH_LEN[ha[0]] : 32);
+    const s = suite && table[suite[0]];
+    take('ICC Public Key (x-coordinate)', s ? s[1] : 32);
+    if (p < b.length) ch.push(U.field('ICC Public Key Certificate Signature', sub(b, p), (b.length - p) + ' bytes', { note: 'Signature over the fields above, verified with the issuer public key' }));
+    const out = { value: 'ECC ICC certificate' + (s ? ', ' + s[0] : ''), children: ch, note: 'EMV Book 2 12.4 Table 36 (' + (ode ? 'ODE' : 'XDA') + ')' };
+    if (ch.some(function (c) { return c.severity === 'error'; })) out.severity = 'error';
+    return out;
+  }
+
+  // An RSA certificate is enciphered, so its first byte is arbitrary: take the ECC layout only when
+  // the format byte, the suite and the exact length all fit.
+  function looksEccIssuer(b) {
+    const s = b.length > 7 && b[0] === 0x12 ? SIG_SUITES[b[7]] : null;
+    return !!s && b.length === 21 + s[1] + s[2];
+  }
+  function looksEccIcc(b, ode) {
+    if (b.length < 20 || b[0] !== 0x14) return false;
+    const s = (ode ? ODE_SUITES : SIG_SUITES)[b[2]];
+    const h = HASH_LEN[b[16]];
+    if (!s || !h) return false;
+    const nsig = b.length - 17 - h - s[1];
+    return nsig === 64 || nsig === 130;
+  }
+  function decIssuerCert(b) {
+    if (looksEccIssuer(b)) return eccIssuerCert(b);
+    return rsaOpaque(b, ISSUER_CERT_RSA, 'Book 2 Table 6 / Table 13', 'Signed by the CA key selected by 8F and the RID; an ECC certificate starts with \'12\' (Book 2 Table 35)');
+  }
+  function decIccCert(ode) {
+    return function (b) {
+      if (looksEccIcc(b, ode)) return eccIccCert(b, ode);
+      return rsaOpaque(b, ICC_CERT_RSA, ode ? 'Book 2 Table 23 (PIN encipherment key)' : 'Book 2 Table 14', 'Signed by the issuer key; an ECC certificate starts with \'14\' (Book 2 Table 36)');
+    };
+  }
+  function decSsad(b) { return rsaOpaque(b, SSAD_RSA, 'Book 2 Table 7', 'SDA: signed by the issuer key over the AFL records marked for ODA (and 9F4A)'); }
+  function decSdad(b) {
+    if (b[0] === 0x15 && (b.length === 65 || b.length === 131)) {
+      return {
+        value: 'XDA signature (' + (b.length - 1) + ' bytes)',
+        children: [U.field('Signed Data Format', sub(b, 0, 1), "'15' (XDA)"), U.field('Digital Signature (r, s)', sub(b, 1), (b.length - 1) + ' bytes')],
+        note: 'EMV Book 2 12.5 Table 38',
+      };
+    }
+    return rsaOpaque(b, SDAD_RSA, 'Book 2 Tables 17 / 22', 'DDA / CDA: signed by the ICC key; an XDA signature starts with \'15\' (Book 2 Table 38)');
+  }
+  function decDac(b) {
+    if (b.length !== 2) return err('Data Authentication Code is 2 bytes');
+    return { value: U.hex(b), note: 'Issuer-assigned code recovered from the Signed Static Application Data during SDA (EMV Book 2 5.4)' };
+  }
+  function decIccDynNum(b) {
+    const out = { value: U.hex(b), note: 'Time-variant number from the ICC, part of the signed dynamic data (EMV Book 2 6.5 / Table 19)' };
+    if (b.length < 2 || b.length > 8) Object.assign(out, err('ICC Dynamic Number is 2-8 bytes'), { value: out.value });
+    return out;
+  }
+  function decTcHash(b) {
+    if (b.length !== 20) return err('TC Hash Value is 20 bytes (SHA-1 over the TDOL data)');
+    return { value: U.hex(b), note: 'Hash of the TDOL-related data (EMV Book 2 Annex A / Book 3 5.4)' };
+  }
+
+  // Biometric Terminal Capabilities (Book 4 Annex A7, Tables 36-38)
+  const BIO_KINDS = ['Facial', 'Finger', 'Iris', 'Palm', 'Voice'];
+  const BIO_TCAP_SPEC = [
+    BIO_KINDS.map(function (k, i) { return { mask: 0x80 >> i, text: k + ' biometric for offline verification' }; }).concat([{ mask: 0x07, rfu: true }]),
+    BIO_KINDS.map(function (k, i) { return { mask: 0x80 >> i, text: k + ' biometric for online verification' }; }).concat([{ mask: 0x07, rfu: true }]),
+    [{ mask: 0xFF, rfu: true }],
+  ];
+  function decBioTermCap(b) {
+    if (b.length !== 3) return err('Biometric Terminal Capabilities is 3 bytes');
+    return bm(b, BIO_TCAP_SPEC, { note: 'EMV Book 4 Annex A7 (byte 1 offline, byte 2 online, byte 3 RFU)' });
+  }
+
+  // Biometric Type (Book 3 Annex C7 Table 49) and Subtype (Table 50)
+  const BIO_TYPES = { '02': 'Facial', '08': 'Finger (fingerprint or finger vein)', '10': 'Iris', '020000': 'Palm', '04': 'Voice' };
+  function decBioType(b) {
+    const h = U.hex(b);
+    return has(BIO_TYPES, h) ? { value: BIO_TYPES[h] } : { value: h + ' (not an EMV biometric type)', severity: 'warn', note: 'EMV Book 3 Table 49' };
+  }
+  function decBioSubtype(b) {
+    if (b.length !== 1) return err('Biometric Subtype is 1 byte');
+    const v = b[0];
+    if (v === 0) return { value: 'No information given' };
+    if (!(v & 0x20)) return { value: hx(v) + ': RFU', severity: 'warn', note: 'EMV Book 3 Table 50' };
+    const side = { 1: 'right', 2: 'left' }[v & 0x03] || '';
+    const part = (v & 0x40)
+      ? { 1: 'palm', 2: 'back of hand', 3: 'wrist' }[(v >> 2) & 0x07]
+      : { 0: '', 1: 'thumb', 2: 'index finger', 3: 'middle finger', 4: 'ring finger', 5: 'little finger' }[(v >> 2) & 0x07];
+    if (part === undefined) return { value: hx(v) + ': RFU', severity: 'warn', note: 'EMV Book 3 Table 50' };
+    const t = [side, part].filter(Boolean).join(' ');
+    return { value: t ? t.charAt(0).toUpperCase() + t.slice(1) : 'No meaning (b6 set)', note: 'EMV Book 3 Annex C7 Table 50' };
+  }
+
+  // Local TLV naming for biometric templates, whose child tags only have their meaning inside the template.
+  function localTlv(bytes, table, ctx) {
+    let nodes;
+    try { nodes = Codec.decodeTlv(bytes); } catch (e) { return [U.field('TLV error', bytes, null, err(String(e.message || e)))]; }
+    return nodes.map(function (n) { return localNode(n, table, ctx); });
+  }
+  function localNode(n, table, ctx) {
+    const v = Codec.hexToBytes(n.value || '');
+    const d = has(table, n.tag) ? table[n.tag] : null;
+    if (!d) return describeElement(ctx, n.tag, v);
+    const f = U.field(d.name, v, null, { tag: n.tag });
+    f.source = d.source || B3;
+    if (d.decode) {
+      const r = d.decode(v, ctx) || {};
+      for (const k in r) if (k !== 'name' && k !== 'tag' && k !== 'hex' && r[k] !== undefined) f[k] = r[k];
+    } else if (n.children) {
+      f.children = n.children.map(function (c) { return localNode(c, d.table || {}, ctx); });
+    } else if (d.format === 'ans') {
+      f.value = U.ascii(v);
+    } else if (v.length) {
+      f.value = U.hex(v);
+    }
+    if (d.len && (v.length < d.len[0] || v.length > d.len[1])) {
+      f.severity = f.severity || 'warn';
+      f.note = (f.note ? f.note + '; ' : '') + 'expected ' + (d.len[0] === d.len[1] ? d.len[0] : d.len[0] + '-' + d.len[1]) + ' byte(s)';
+    }
+    return f;
+  }
+  function L(name, extra) { return Object.assign({ name: name }, extra || {}); }
+  const BHT_LEVEL2 = { '87': L('Format Owner', { len: [2, 2] }), '88': L('Format Type', { len: [2, 2] }) };
+  const BHT_TAGS = {
+    '80': L('Patron Header Version', { len: [2, 2], decode: function (v) { return { value: U.hex(v) + (U.hex(v) === '0101' ? ' (default)' : '') }; } }),
+    '90': L('Biometric Solution ID'),
+    '81': L('Biometric Type', { len: [1, 3], decode: decBioType }),
+    '82': L('Biometric Subtype', { len: [1, 1], decode: decBioSubtype }),
+    '83': L('Creation Date and Time', { len: [7, 7], decode: function (v) { const d = U.bcd(v); return { value: /^\d{14}$/.test(d) ? yyyymmdd(d.slice(0, 8)) + ' ' + d.slice(8, 10) + ':' + d.slice(10, 12) + ':' + d.slice(12) : d }; } }),
+    '84': L('Creator', { format: 'ans' }),
+    '85': L('Validity Period', { len: [8, 8], decode: function (v) { const d = U.bcd(v); return { value: /^\d{16}$/.test(d) ? yyyymmdd(d.slice(0, 8)) + ' to ' + yyyymmdd(d.slice(8)) : d }; } }),
+    '86': L('Product Identifier (PID)', { len: [2, 2] }),
+    '91': L('Biometric Matching Algorithm Parameters'), 'B1': L('Biometric Matching Algorithm Parameters'),
+    '87': L('Format Owner', { len: [2, 2] }), '88': L('Format Type', { len: [2, 2] }),
+    'A1': L('Biometric Header Template 1 (level 2)', { table: BHT_LEVEL2 }), 'A2': L('Biometric Header Template 2 (level 2)', { table: BHT_LEVEL2 }),
+  };
+  const BIT_TAGS = { 'A1': L('Biometric Header Template (BHT)', { table: BHT_TAGS }) };
+  function decBit(v, ctx) { return { children: localTlv(v, BIT_TAGS, ctx), note: 'EMV Book 3 Annex C7 Table 48 (CBEFF patron format, ISO/IEC 19785-3)' }; }
+  const BIT_GROUP_TAGS = { '02': L('Number of BITs in the group', { len: [1, 1], decode: function (v) { return { value: String(U.uint(v)) }; } }) };
+  function decBitGroup(v, ctx) {
+    const ch = localTlv(v, BIT_GROUP_TAGS, ctx);
+    const out = { children: ch, note: 'EMV Book 3 Annex C8 (Tables 51-52)' };
+    const cnt = ch.filter(function (c) { return c.tag === '02'; })[0];
+    const bits = ch.filter(function (c) { return c.tag === '7F60'; }).length;
+    if (cnt && cnt.value && +cnt.value !== bits) { out.severity = 'warn'; out.note += '; the count says ' + cnt.value + ' but ' + bits + ' BIT(s) follow'; }
+    out.value = bits + ' BIT(s)';
+    return out;
+  }
+  function tryTable(word) {
+    const t = {};
+    BIO_KINDS.forEach(function (k, i) {
+      t['DF5' + i] = L(k + ' ' + word, { len: [1, 1], decode: function (v) { return { value: String(U.uint(v)) }; } });
+    });
+    return t;
+  }
+  const TRY_COUNTERS = tryTable('Try Counter');
+  const PREFERRED = tryTable('Preferred Attempts');
+  const BIO_VERIFY_TAGS = {
+    '81': L('Biometric Type', { len: [1, 3], decode: decBioType }),
+    '90': L('Biometric Solution ID'),
+    'DF50': L('Enciphered Biometric Key Seed', { source: B2 }),
+    'DF51': L('Enciphered Biometric Data', { source: B2 }),
+    'DF52': L('MAC of Enciphered Biometric Data', { len: [8, 8], source: B2 }),
+  };
+
+  // Value format checks (Book 3 4.3 data element format conventions; Book 4 Annex B common character set).
+  function formatProblem(fmt, b) {
+    if (!b.length) return null;
+    const d = U.hex(b);
+    switch (fmt) {
+      case 'n': return /^[0-9]*$/.test(d) ? null : 'format n: every nibble must be a decimal digit (right-justified, left zero-padded)';
+      case 'cn': return /^[0-9]*F*$/.test(d) ? null : "format cn: digits, left-justified and padded on the right with 'F'";
+      case 'a': return /^[A-Za-z]*$/.test(U.ascii(b)) && U.isPrintable(b) ? null : 'format a: letters only';
+      case 'an': return /^[A-Za-z0-9]*$/.test(U.ascii(b)) && U.isPrintable(b) ? null : 'format an: letters and digits only';
+      case 'ans': return Array.prototype.every.call(b, function (x) { return x >= 0x20 && x <= 0x7E; }) ? null : 'format ans: printable characters of the common character set (Book 4 Annex B) expected';
+      default: return null;
+    }
+  }
+  function lenText(l) {
+    if (Array.isArray(l[0])) return l.map(lenText).join(' or ');
+    return l[0] === l[1] ? String(l[0]) : l[0] + '-' + l[1];
+  }
+  function lenOk(l, n) {
+    if (Array.isArray(l[0])) return l.some(function (x) { return lenOk(x, n); });
+    return n >= l[0] && n <= l[1];
+  }
+  // Length rules from Book 3 Annex A1 (Table 37) and Book 4 Annex A, [min, max] or a list of them.
+  const LEN = {
+    '5F57': [1, 1], '9F01': [6, 6], '9F40': [5, 5], '81': [4, 4], '9F02': [6, 6], '9F04': [4, 4], '9F03': [6, 6], '9F3A': [4, 4],
+    '9F26': [8, 8], '9F42': [2, 2], '9F44': [1, 1], '9F05': [1, 32], '5F25': [3, 3], '5F24': [3, 3], '94': [4, 252],
+    '4F': [5, 16], '9F06': [5, 16], '82': [2, 2], '50': [1, 16], '9F12': [1, 16], '5A': [1, 10], '5F34': [1, 1], '87': [1, 1],
+    '9F3B': [2, 8], '9F43': [1, 4], '9F36': [2, 2], '9F07': [2, 2], '9F08': [2, 2], '9F09': [2, 2], '89': [6, 6], '8A': [2, 2],
+    '5F54': [[8, 8], [11, 11]], '9F30': [3, 3], '8C': [1, 252], '8D': [1, 252], '5F20': [2, 26], '9F0B': [27, 45], '8E': [10, 252],
+    '9F34': [3, 3], '8F': [1, 1], '9F22': [1, 1], '9F27': [1, 1], '9F45': [2, 2], '84': [5, 16], '9D': [5, 16], '9F4C': [2, 8],
+    '9F2E': [[1, 1], [3, 3]], '9F47': [[1, 1], [3, 3]], '9F32': [[1, 1], [3, 3]], '9F1E': [8, 8], '5F53': [1, 34],
+    '9F0D': [5, 5], '9F0E': [5, 5], '9F0F': [5, 5], '9F10': [1, 32], '91': [8, 16], '9F11': [1, 1], '5F28': [2, 2], '5F55': [2, 2],
+    '5F56': [3, 3], '42': [3, 3], '9F0C': [3, 4], '9F18': [4, 4], '5F2D': [2, 8], '9F25': [2, 2], '9F13': [2, 2], '9F4D': [2, 2],
+    '9F14': [1, 1], '9F15': [2, 2], '9F16': [15, 15], '9F24': [29, 29], '9F17': [1, 1], '9F39': [1, 1], '5F30': [2, 2], '88': [1, 1],
+    '9F33': [3, 3], '9F1A': [2, 2], '9F1B': [4, 4], '9F1C': [8, 8], '9F1D': [1, 8], '9F35': [1, 1], '95': [5, 5], '9F19': [6, 6],
+    '57': [1, 19], '97': [1, 252], '98': [20, 20], '5F2A': [2, 2], '5F36': [1, 1], '9A': [3, 3], '9F3C': [2, 2], '9F3D': [1, 1],
+    '9F41': [2, 4], '9B': [2, 2], '9F21': [3, 3], '9C': [1, 1], '9F37': [4, 4], '9F23': [1, 1],
+  };
+  // Format corrections from Book 3 Annex A1 where the default differs.
+  const FORMAT_OF = { '89': 'ans', '9F4A': 'b' };
+
+  // Wrap a tag decoder with the Annex A length and format checks (warnings, never errors).
+  function checked(tag, def) {
+    const inner = def.decode;
+    const len = LEN[tag];
+    const fmt = def.format;
+    if (!len && ['n', 'cn', 'a', 'an', 'ans'].indexOf(fmt) < 0) return;
+    def.decode = function (b, ctx) {
+      const r = (inner ? inner(b, ctx) : null) || {};
+      if (r.severity === 'error') return r;
+      const problems = [];
+      if (len && !lenOk(len, b.length)) problems.push('length ' + b.length + ' byte(s); EMV Book 3 Annex A gives ' + lenText(len));
+      const fp = formatProblem(fmt, b);
+      if (fp) problems.push(fp);
+      if (problems.length) {
+        r.severity = r.severity || 'warn';
+        r.note = (r.note ? r.note + '; ' : '') + problems.join('; ');
+      }
+      return r;
+    };
+  }
+
+  // A DOL entry whose length differs from the element's fixed length: Book 3 5.4 truncation / padding rules apply.
+  function dolLenNote(tag, length) {
+    const l = LEN[tag];
+    if (!l || Array.isArray(l[0]) || l[0] !== l[1] || l[0] === length) return null;
+    return 'element is ' + l[0] + ' byte(s); the terminal truncates or pads it to ' + length + ' (EMV Book 3 5.4)';
+  }
+
   // ---------------------------------------------------------------- tag dictionary
 
   function T(name, format, source, decode, extra) {
@@ -1333,16 +1762,16 @@
 
   const TAGS = {
     // Templates
-    '61': T('Application Template', 'b', B3, null, TPL),
-    '6F': T('File Control Information (FCI) Template', 'b', B3, null, TPL),
+    '61': T('Application Template', 'b', B1, null, TPL),
+    '6F': T('File Control Information (FCI) Template', 'b', B1, null, TPL),
     '70': T('READ RECORD Response Message Template', 'b', B3, null, TPL),
     '71': T('Issuer Script Template 1', 'b', B3, null, TPL),
     '72': T('Issuer Script Template 2', 'b', B3, null, TPL),
-    '73': T('Directory Discretionary Template', 'b', B3, null, TPL),
+    '73': T('Directory Discretionary Template', 'b', B1, null, TPL),
     '77': T('Response Message Template Format 2', 'b', B3, null, TPL),
     '80': T('Response Message Template Format 1', 'b', B3, decFormat1),
-    'A5': T('File Control Information (FCI) Proprietary Template', 'b', B3, null, TPL),
-    'BF0C': T('File Control Information (FCI) Issuer Discretionary Data', 'b', B3, null, TPL),
+    'A5': T('File Control Information (FCI) Proprietary Template', 'b', B1, null, TPL),
+    'BF0C': T('File Control Information (FCI) Issuer Discretionary Data', 'b', B1, null, TPL),
     '83': T('Command Template', 'b', B3),
 
     '42': T('Issuer Identification Number (IIN)', 'n', B3),
@@ -1365,10 +1794,7 @@
     '5F54': T('Bank Identifier Code (BIC)', 'ans', B3),
     '5F55': T('Issuer Country Code (alpha2 format)', 'a', B3),
     '5F56': T('Issuer Country Code (alpha3 format)', 'a', B3),
-    '5F57': T('Account Type', 'n', B3, function (b) {
-      const d = U.bcd(b); const M = { '00': 'Default - unspecified', '10': 'Savings', '20': 'Cheque/debit', '30': 'Credit' };
-      return { value: d + (has(M, d) ? ': ' + M[d] : '') };
-    }),
+    '5F57': T('Account Type', 'n', B3, decAccountType),
     '81': T('Amount, Authorised (Binary)', 'b', B3, decBinNum),
     '82': T('Application Interchange Profile', 'b', B3, decAip),
     '84': T('Dedicated File (DF) Name', 'b', B3, decAid),
@@ -1380,15 +1806,15 @@
     '8C': T('Card Risk Management Data Object List 1 (CDOL1)', 'b', B3, decDol),
     '8D': T('Card Risk Management Data Object List 2 (CDOL2)', 'b', B3, decDol),
     '8E': T('Cardholder Verification Method (CVM) List', 'b', B3, decCvmList),
-    '8F': T('Certification Authority Public Key Index', 'b', B3),
-    '90': T('Issuer Public Key Certificate', 'b', B3),
+    '8F': T('Certification Authority Public Key Index', 'b', B3, decCaIndex),
+    '90': T('Issuer Public Key Certificate', 'b', B2, decIssuerCert),
     '91': T('Issuer Authentication Data', 'b', B3, function (b) { return decIssuerAuthData(b); }),
-    '92': T('Issuer Public Key Remainder', 'b', B3),
-    '93': T('Signed Static Application Data', 'b', B3),
+    '92': T('Issuer Public Key Remainder', 'b', B2, decRemainder('Issuer Public Key')),
+    '93': T('Signed Static Application Data', 'b', B2, decSsad),
     '94': T('Application File Locator (AFL)', 'b', B3, decAfl),
     '95': T('Terminal Verification Results', 'b', B3, function (b) { return decTvr(b); }),
     '97': T('Transaction Certificate Data Object List (TDOL)', 'b', B3, decDol),
-    '98': T('Transaction Certificate (TC) Hash Value', 'b', B3),
+    '98': T('Transaction Certificate (TC) Hash Value', 'b', B3, decTcHash),
     '99': T('Transaction Personal Identification Number (PIN) Data', 'b', B3),
     '9A': T('Transaction Date', 'date', B3, decDate),
     '9B': T('Transaction Status Information', 'b', B3, decTsi),
@@ -1414,7 +1840,7 @@
     '9F12': T('Application Preferred Name', 'ans', B3),
     '9F13': T('Last Online Application Transaction Counter (ATC) Register', 'b', B3, decBinNum),
     '9F14': T('Lower Consecutive Offline Limit', 'b', B3, decBinNum),
-    '9F15': T('Merchant Category Code', 'n', B3),
+    '9F15': T('Merchant Category Code', 'n', B3, decMcc),
     '9F16': T('Merchant Identifier', 'ans', B3),
     '9F17': T('Personal Identification Number (PIN) Try Counter', 'b', B3, function (b) { return { value: U.uint(b) + ' PIN tries remaining' }; }),
     '9F18': T('Issuer Script Identifier', 'b', B3),
@@ -1427,7 +1853,7 @@
     '9F1F': T('Track 1 Discretionary Data', 'ans', B3),
     '9F20': T('Track 2 Discretionary Data', 'cn', B3),
     '9F21': T('Transaction Time', 'time', B3, decTime),
-    '9F22': T('Certification Authority Public Key Index (terminal)', 'b', B3),
+    '9F22': T('Certification Authority Public Key Index (terminal)', 'b', B3, decCaIndex),
     '9F23': T('Upper Consecutive Offline Limit', 'b', B3, decBinNum),
     '9F24': T('Payment Account Reference (PAR)', 'an', B3),
     '9F25': T('Last 4 Digits of PAN', 'n', B3),
@@ -1439,10 +1865,19 @@
     '8B': T('POI Information', 'b', BB, decPoiInfo),
     '9F3E': T('Terminal Categories Supported List', 'b', BB, decTerminalCategories),
     '9F3F': T('Selection Data Object List (SDOL)', 'b', BB, decDol),
-    '9F2D': T('ICC PIN Encipherment Public Key Certificate', 'b', B3),
-    '9F2E': T('ICC PIN Encipherment Public Key Exponent', 'b', B3),
-    '9F2F': T('ICC PIN Encipherment Public Key Remainder', 'b', B3),
-    '9F32': T('Issuer Public Key Exponent', 'b', B3),
+    '9F2D': T('ICC PIN Encipherment Public Key Certificate (RSA) / ICC Public Key Certificate for ODE (ECC)', 'b', B2, decIccCert(true)),
+    '9F2E': T('ICC PIN Encipherment Public Key Exponent', 'b', B2, decExponent),
+    '9F2F': T('ICC PIN Encipherment Public Key Remainder', 'b', B2, decRemainder('ICC PIN Encipherment Public Key')),
+    '9F30': T('Biometric Terminal Capabilities', 'b', B4, decBioTermCap),
+    // '9F31' has a primitive-class tag encoding but holds BER-TLV (Book 3 Annex C8 Table 51)
+    '9F31': T('Card BIT Group Template', 'b', B3, function (v, ctx) { return { children: describeTlv(ctx, v, '9F31'), note: 'EMV Book 3 Annex C8 Table 51' }; }),
+    '7F60': T('Biometric Information Template (BIT)', 'b', B3, decBit, TPL),
+    'BF4A': T('Offline BIT Group Template', 'b', B3, decBitGroup, TPL),
+    'BF4B': T('Online BIT Group Template', 'b', B3, decBitGroup, TPL),
+    'BF4C': T('Biometric Try Counters Template', 'b', B3, function (v, ctx) { return { children: localTlv(v, TRY_COUNTERS, ctx), note: 'Returned by GET DATA (EMV Book 3 6.5.7)' }; }, TPL),
+    'BF4D': T('Preferred Attempts Template', 'b', B3, function (v, ctx) { return { children: localTlv(v, PREFERRED, ctx) }; }, TPL),
+    'BF4E': T('Biometric Verification Data Template', 'b', B2, function (v, ctx) { return { children: localTlv(v, BIO_VERIFY_TAGS, ctx), note: 'Sent in VERIFY for biometric CVMs (EMV Book 2 Tables 27 / 42)' }; }, TPL),
+    '9F32': T('Issuer Public Key Exponent', 'b', B2, decExponent),
     '9F33': T('Terminal Capabilities', 'b', B4, decTermCap),
     '9F34': T('Cardholder Verification Method (CVM) Results', 'b', B4, decCvmResults),
     '9F35': T('Terminal Type', 'n', B4, decTermType),
@@ -1461,14 +1896,18 @@
     '9F42': T('Application Currency Code', 'n', B3, decCurrency),
     '9F43': T('Application Reference Currency Exponent', 'n', B3),
     '9F44': T('Application Currency Exponent', 'n', B3),
-    '9F45': T('Data Authentication Code', 'b', B3),
-    '9F46': T('ICC Public Key Certificate', 'b', B3),
-    '9F47': T('ICC Public Key Exponent', 'b', B3),
-    '9F48': T('ICC Public Key Remainder', 'b', B3),
+    '9F45': T('Data Authentication Code', 'b', B2, decDac),
+    '9F46': T('ICC Public Key Certificate', 'b', B2, decIccCert(false)),
+    '9F47': T('ICC Public Key Exponent', 'b', B2, decExponent),
+    '9F48': T('ICC Public Key Remainder', 'b', B2, decRemainder('ICC Public Key')),
     '9F49': T('Dynamic Data Authentication Data Object List (DDOL)', 'b', B3, decDol),
-    '9F4A': T('Static Data Authentication Tag List', 'b', B3, decTagList),
-    '9F4B': T('Signed Dynamic Application Data', 'b', B3),
-    '9F4C': T('ICC Dynamic Number', 'b', B3),
+    '9F4A': T('Static Data Authentication Tag List', 'b', B3, function (b, ctx) {
+      const r = decTagList(b, ctx);
+      if (r.value && r.value !== '82') { r.severity = 'warn'; r.note = "EMV Book 2 5.4: when present, the list contains only the AIP tag '82'"; }
+      return r;
+    }),
+    '9F4B': T('Signed Dynamic Application Data', 'b', B2, decSdad),
+    '9F4C': T('ICC Dynamic Number', 'b', B2, decIccDynNum),
     '9F4D': T('Log Entry', 'b', B3, decLogEntry),
     '9F4E': T('Merchant Name and Location', 'ans', B3),
     '9F4F': T('Log Format', 'b', B3, decDol),
@@ -1562,10 +2001,18 @@
   // Default decoders by format for tags without a specific decoder
   for (const k in TAGS) {
     const d = TAGS[k];
+    if (has(FORMAT_OF, k)) d.format = FORMAT_OF[k];
     if (d.decode || d.constructed) continue;
     if (d.format === 'an' || d.format === 'ans' || d.format === 'a') d.decode = decAsciiSafe;
     else if (d.format === 'n') d.decode = function (b) { return { value: U.bcd(b) }; };
     else if (d.format === 'cn') d.decode = function (b) { return { value: U.cn(b) }; };
+  }
+  // Length and format checks (Book 3 Annex A1) for the EMV-defined primitive data elements. Names in
+  // the application code tables (9F12 Application Preferred Name) are not limited to ASCII.
+  for (const k in TAGS) {
+    const d = TAGS[k];
+    if (d.constructed || k === '9F12' || d.source !== B3 && d.source !== B4 && d.source !== B2 && d.source !== B1) continue;
+    checked(k, d);
   }
 
   // ---------------------------------------------------------------- issuer authentication data, PIN block
@@ -1833,13 +2280,23 @@
     },
     {
       ins: 0x20, cla: 'any', name: 'VERIFY', source: 'EMV Book 3 6.5.12',
-      decode: function (cmd) {
-        const P2 = { 0x80: 'Plaintext PIN', 0x88: 'Enciphered PIN (EMV Book 2 7)' };
-        const f = [U.field('P1', [cmd.p1], cmd.p1 === 0 ? '00' : null), U.field('P2', [cmd.p2], has(P2, cmd.p2) ? P2[cmd.p2] : 'RFU for EMV')];
+      // EMV 4.4 qualifiers for ECC PIN and biometrics (P2 89-8B) are EMV-only; others stay with ISO first.
+      match: function (cmd) { return cmd.p2 >= 0x89 && cmd.p2 <= 0x8B ? 2 : 0; },
+      decode: function (cmd, ctx) {
+        // EMV Book 3 6.5.12 Table 24 (EMV 4.4 adds ECC PIN and biometric qualifiers)
+        const P2 = {
+          0x00: 'As defined in ISO/IEC 7816-4 (not used by EMV)', 0x80: 'Plaintext PIN', 0x88: 'Enciphered PIN (RSA, EMV Book 2 7)',
+          0x89: 'Enciphered biometric (RSA, EMV Book 2 7)', 0x8A: 'Enciphered PIN (ECC, EMV Book 2 13)', 0x8B: 'Enciphered biometric (ECC, EMV Book 2 13)',
+        };
+        const p2 = cmd.p2;
+        const p2Text = has(P2, p2) ? P2[p2] : (p2 & 0xFC) === 0x8C ? 'RFU for the individual payment systems'
+          : (p2 & 0xF0) === 0x90 ? 'RFU for the issuer' : 'RFU for EMV';
+        const f = [U.field('P1', [cmd.p1], cmd.p1 === 0 ? '00' : null), U.field('P2', [p2], p2Text)];
         const d = cmd.data;
         if (d && d.length) {
-          if (cmd.p2 === 0x80) f.push(U.field('Plaintext PIN block', d, null, { children: pinBlockFields(d) }));
-          else if (cmd.p2 === 0x88) f.push(U.field('Enciphered PIN data', d, d.length + ' bytes', { note: 'PIN block + ICC Unpredictable Number + random padding, enciphered with the ICC (PIN Encipherment) Public Key' }));
+          if (p2 === 0x80) f.push(U.field('Plaintext PIN block', d, null, { children: pinBlockFields(d) }));
+          else if (p2 === 0x88 || p2 === 0x8A) f.push(U.field('Enciphered PIN data', d, d.length + ' bytes', { note: p2 === 0x88 ? 'PIN block + ICC Unpredictable Number + random padding, enciphered with the ICC (PIN Encipherment) Public Key' : 'ECC enciphered PIN (EMV Book 2 13)' }));
+          else if ((p2 === 0x89 || p2 === 0x8B) && d[0] === 0xBF) f.push(U.field('Biometric Verification Data Template', d, null, { children: describeTlv(ctx, d) }));
           else f.push(U.field('Transaction PIN Data', d));
         }
         return f;
