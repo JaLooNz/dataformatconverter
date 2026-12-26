@@ -2,11 +2,67 @@
 
 Data format converter via web based applications that can be deployed via local containers, totally offline.
 
-A small web app with no dependencies for working with binary data. Paste hex, binary, Base64, Base32, percent-encoded, JSON or text (or gzip, CBOR and MessagePack bytes) and convert between formats. You can edit bytes in a hex editor, decode smart card APDUs and EMV / GlobalPlatform / ISO 7816 / ISO 14443 data elements bit by bit, decode and encode BER-TLV, format or minify JSON, and download the result as a file. The page loads nothing from the internet, and all conversion and decoding runs in your browser.
+Paste hex, Base64, binary, text or JSON, or drop in a file, and the app converts it, edits it as bytes, or decodes it field by field: smart card APDUs, EMV contactless traces, TLV, ISO 8583, certificates and 76 binary file formats. Everything runs in your browser. The page loads nothing from the internet, and your data never leaves your machine.
 
 ![APDU trace decoded field by field](docs/screenshots/apdu-trace.png)
 
-## Screenshots
+## Contents
+
+- [Quick start](#quick-start)
+- [What's in the app](#whats-in-the-app)
+- [Conversions](#conversions)
+- [Card and payment decoders](#card-and-payment-decoders)
+- [Other decoders](#other-decoders)
+- [Install as an app / offline](#install-as-an-app--offline)
+- [Configuration](#configuration)
+- [Security](#security)
+- [API](#api)
+- [Development](#development)
+- [License](#license)
+
+## Quick start
+
+With Docker (images for linux/amd64 and linux/arm64):
+
+```sh
+docker run --rm -p 127.0.0.1:8080:8080 ghcr.io/jaloonz/dataformatconverter:latest
+# or from Docker Hub
+docker run --rm -p 127.0.0.1:8080:8080 docker.io/jaloonz/dataformatconverter:latest
+```
+
+Then open http://localhost:8080.
+
+Or with Node.js 22 or later (there are no npm dependencies):
+
+```sh
+npm start            # http://localhost:8080
+```
+
+Binding to `127.0.0.1` keeps the app private to your machine. Use `-p 8080:8080` to share it on your network.
+
+## What's in the app
+
+| Tab | What it does |
+| --- | --- |
+| **Convert** | Shows the same bytes as hex, Base64, binary, UTF-8 text and JSON. Also Base32, Base64url, percent-encoding, gzip / zlib / deflate and CBOR / MessagePack. Auto-detects the input format. |
+| **Hex editor** | Overwrite and insert modes, undo/redo, range selection, copy as hex / C / Java / Python / Base64 / hexdump, checksums and hashes (CRC, Adler-32, MD5, SHA), and a data inspector (integers, floats, BCD, dates, GUID). |
+| **Compare** | Side-by-side byte diff of two inputs, with changed, inserted and deleted bytes marked and next / previous difference. |
+| **APDU / Card** | Decodes commands, responses, traces, reader logs and frame captures, bit by bit. See [Card and payment decoders](#card-and-payment-decoders). |
+| **EMV crypto** | DES / TDES / AES, MACs and CMAC, KCVs, EMV key derivation, ARQC / ARPC, PIN blocks and CVV, for **test keys only**. Keys are never stored or sent. |
+| **TLV** | BER-TLV decoder with tag names, and an encoder that builds TLV from JSON. |
+| **Structure** | Recognises file formats by their magic bytes and parses them with [Kaitai Struct](https://kaitai.io/) (76 formats: images, archives, executables, file systems, captures, fonts and more). |
+| **ASN.1** | Certificates, keys, CSRs and CRLs in PEM, DER or BER, with a summary, fingerprints and DER warnings. |
+| **JSON** | Format, minify and validate, keeping big numbers and duplicate keys exactly as written. |
+| **Download** | Saves the bytes as a file (attachment) or opens them in a new tab (inline). Built in the browser by default; a server mode is also available. |
+
+Across the app:
+
+- **Byte highlighting:** click a decoded field to highlight its bytes in the hex pane, or hover a byte to see its field.
+- **Drop or paste a file anywhere:** the app reads it locally and opens it in the best-fitting tab.
+- **History (off by default):** remembers your last 20 inputs in this browser only. EMV crypto and Download are never recorded.
+- **Accessible:** keyboard-operable tabs, linkable `#tab` URLs, labelled controls, WCAG AA contrast in light and dark mode.
+
+### Screenshots
 
 | | |
 | --- | --- |
@@ -15,11 +71,9 @@ A small web app with no dependencies for working with binary data. Paste hex, bi
 | **TLV**: named tag tree, JSON round trip<br>![TLV](docs/screenshots/tlv.png) | **JSON**: lossless format/minify with warnings<br>![JSON](docs/screenshots/json.png) |
 | **Structure**: Kaitai Struct file format parsing with byte highlighting<br>![Structure](docs/screenshots/structure-elf.png) | **Download**: inline or attachment<br>![Download](docs/screenshots/download.png) |
 
-## Supported formats
+## Conversions
 
-### Conversion table
-
-Rows are the input format, columns the output. ⇄ means both directions (convert there and back with nothing lost), → means one way only, — means not applicable.
+Rows are the input format and columns the output. ⇄ means both directions with nothing lost, → means one way only, and — means not applicable.
 
 | From \ To | Hex | Binary | Base64 / Base64url | UTF-8 text | JSON (pretty / minified) | BER-TLV (tree) | File download |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -48,152 +102,111 @@ More encodings in the Convert tab (choose them as the input format, or in the **
 
 Input formats are detected automatically, or you can choose one by hand. When short input is ambiguous (for example `cafe` could be hex or text), the candidates are shown as buttons with confidences so you can pick one. Hex input may contain spaces, `:`, `,`, `-`, newlines and `0x` prefixes.
 
-### Card and protocol decoders (decode only →)
+## Card and payment decoders
+
+All decoding is one way (bytes to fields). Where a meaning is proprietary to a payment scheme or depends on the spec edition, it is labelled RFU or proprietary rather than guessed. Treat the output as an aid, not a certified reference.
+
+### Smart card and contactless
 
 | Area | Specification | What is decoded |
 | --- | --- | --- |
-| Command APDU | ISO/IEC 7816-4 | CLA (chaining, secure messaging, logical channels 0-19, proprietary class), INS names, P1/P2 per command, Lc/Le for cases 1, 2S, 3S, 4S, 2E, 3E, 4E |
-| Response APDU | ISO/IEC 7816-4 | Every status word (`61XX`, `63CX`, `6CXX` with values), response data by command |
-| Traces | n/a | `>`/`<`, `C-APDU`/`R-APDU`, `TX`/`RX` lines; responses decoded in the context of their command |
-| Reader / driver logs | n/a | Logs with `label >> [ hex ]`, `label = [ hex ]`, `label: [hex]` or `label [ hex ]` lines among other output: only the card APDUs (`pTxBuffer`/`ppRxBuffer`, `DATA APDU-CMD`/`-RSP`, …) are decoded, repeated lines merged, an exchange that timed out shows "no response"; a summary lists what was skipped (RF and host frames, driver parameters, text) and checkboxes include any channel (the ATS, RF frames, …). In the TLV tab the TLV-bearing values (`DATA …`, record data, response data without SW) are decoded one by one, skipping a short header when needed |
-| Masked hex | n/a | Hex with X digits (`5A0854XXXXXXXX0010`): decoded as 0, with masks shorter than the declared length padded so the rest of a TLV / command / response still decodes; masked fields are marked |
-| Contactless frame captures | ISO/IEC 14443-3/-4 | Analyser CSV exports (`number;direction (P,L,none);frame name;frame bytes;…`): CRC_A/CRC_B checked per frame, I-block INF extracted as APDUs, chained blocks joined, S(WTX) skipped and counted, R(NAK) retransmissions not duplicated, polling collapsed per burst, sessions split at field Reset, response times |
-| ATR | ISO/IEC 7816-3 | TS, T0, TA/TB/TC/TD chain (Fi/Di, guard time, T=0/1/15, IFSC/BWI/CWI), historical bytes (compact-TLV), TCK |
-| File control | ISO/IEC 7816-4 | FCI `6F`, FCP `62` (file descriptor, life cycle status), FMD `64`, OIDs |
-| EMV data elements | EMV 4.4 Books 1-4, Contactless Books C-2/C-3 | All Book 3 Annex A tags with their Annex A length and format (n, cn, a, an, ans) checks; EMV 4.4 bitmaps for AIP (XDA), AUC, TVR (XDA, ECC, biometric), TSI, CVM Results, Terminal Capabilities (biometric, ECC ODE, XDA), Additional Terminal Capabilities, Biometric Terminal Capabilities (9F30), TTQ, CTQ, CID, IAC/TAC; CVM List with the biometric CVM codes, AFL, DOLs (with length notes), Track 1/2 (Luhn check, service code), Issuer Application Data (Visa / M/Chip); Account Type, Terminal Type, Transaction Type, Merchant Category Code, Issuer Code Table Index; RSA certificates and signatures (90, 9F46, 9F2D, 93, 9F4B: key size and the recovered-data layout of Book 2) and ECC (XDA) certificates and signatures decoded field by field; biometric templates (9F31, BF4A-BF4E, 7F60 with type and subtype) and VERIFY biometric / ECC qualifiers; amounts, dates, currency and country codes, AIDs. A *Kernel* select (Auto, Generic EMV, and each loaded C-2 ... C-8 module) in the APDU / Card and TLV tabs; Auto uses the kernel modules, then the PPSE Kernel Identifier of the selected AID, then (heuristic, noted) the AID's RID |
-| EMV Contactless Entry Point | EMV Contactless Books A and B | Kernel Identifier (9F2A) and Kernel Identifier-Terminal (96), POI Information (8B) with Terminal Category / Transit Operator ID, Terminal Categories Supported List (9F3E), SDOL (9F3F), TTQ (9F66), ASRPD (9F0A); SEND POI INFORMATION (80 1A) with the SDOL data split using the PPSE response; user interface messages and statuses in UIRD (DF8116) |
-| EMV Kernel 8 | EMV Contactless Book C-8 v1.2 | Kernel 8 data objects (9F81xx, 9F82xx, BF81xx, Kernel / Card Qualifier, Card Key Data, Data Envelopes 1-10); bitmaps for the Kernel 8 AIP, TVR / Card TVR / TACs, Terminal Capabilities, Terminal Risk Management Data, Card Capabilities Information, Kernel Configuration, Outcome Parameter Set; Error Indication, UIRD, Restart Indicator, message identifiers; commands GPO, EXCHANGE RELAY RESISTANCE DATA, READ RECORD (encrypted `DA` records), READ DATA, GENERATE AC, WRITE DATA. Tags coded differently in Kernel 8 use the kernel found in the trace or data (PPSE Kernel Identifier, Kernel 8 only objects or commands) or the one chosen (TLV tab *Kernel*, *EMV Kernel 8 (C-8) data* decoder); otherwise the generic meaning is shown with an "In Kernel 8: …" note |
-| EMV Kernel 2 (Mastercard) | EMV Contactless Book C-2 v2.12 | Every Annex A data object with its length rule: Kernel 2 bitmaps for AIP (82), TVR / TACs / IACs, Terminal Capabilities and its parts (DF8117, DF8118, DF8119, DF811F), Terminal Risk Management Data (9F1D), Kernel Configuration (DF811B), Application Capabilities Information (9F5D), Outcome Parameter Set (DF8129), POS Cardholder Interaction Information (DF4B), data storage objects (DS ODS Info, DS ODS Info For Reader, DS Slot Availability / Management Control, DS Summary Status, IDS Status, DS AC Type, Pre- / Post-Gen AC Put Data Status); Error Indication (DF8115), UIRD (DF8116), Third Party Data (9F6E), DS ID, Phone Message Table, DSDOL, Merchant Custom Data, Data Envelopes, templates (Data Record, Discretionary Data, Tags To Write); objects of earlier Kernel 2 versions (mag-stripe, torn transactions, Mobile Support Indicator) marked as such; commands EXCHANGE RELAY RESISTANCE DATA, GPO, GET DATA / PUT DATA of Data Envelopes, GENERATE AC (CDOL1 and DSDOL data split, CDA, mandatory data checks); *EMV Kernel 2 (C-2) data* decoder |
-| EMV Kernel 3 (Visa) | EMV Contactless Book C-3 v2.12 | Kernel 3 codings of TTQ (9F66), CTQ (9F6C), Card Authentication Related Data (9F69), Form Factor Indicator (9F6E), AIP, CID, AUC, TVR (unused, must be zero), IAD (byte 5 cryptogram type, Visa formats), Available Offline Spending Amount (9F5D), Program ID (9F5A), Customer Exclusive Data (9F7C), Issuer Script Results (9F5B), reader ARCs (Y1 / Z1 / Y3 / Z3); Integrated Data Storage Directory (D2) and IDS Record Update Template (BF60); GPO (PDOL split, Format 2 check, card transaction disposition, 6984 / 6985 / 6986) and EXTENDED GET PROCESSING OPTIONS (80 E0); *EMV Kernel 3 (C-3) data* decoder |
-| EMV Kernel 4 (American Express) | EMV Contactless Book C-4 v2.12 | Kernel 4 bitmaps for AIP (82), TVR / IACs (Mobile CVM Try Limit exceeded), Contactless Reader Capabilities (9F6D), Terminal Type - Modified (9F35), Enhanced Contactless Reader Capabilities (9F6E), Card Interface and Payment Capabilities (9F70); Mobile CVM Results (9F71), Mobile CVM in the CVM List and CVM Results, Kernel 4 Authorisation Response Codes and Issuer Authentication Data (ARPC + ARC), membership data (9F5A / 9F5B), Application Dual Currency Code (9F50), Form Factor (9F67); GPO (Terminal Type - Modified vs 9F6E) and GENERATE AC (6984 Mobile CVM retry) with PDOL / CDOL split and mandatory data checks; Annex A length rules in the *EMV Kernel 4 (C-4) data* decoder; *C-4 TVR / TAC / IAC* decoder |
-| EMV Kernel 5 (JCB) | EMV Contactless Book C-5 v2.12 | Kernel 5 bitmaps for AIP (82, EMV / Legacy Mode), TVR / IACs, Terminal Interchange Profile (9F53, and the static profile), Terminal Compatibility Indicator (9F52), Issuer Update Parameter (9F60), Device Information (9F6E), Cardholder Verification Status (9F50), Kernel 5 CVM Results (9F34); Partner Discretionary Data (9F7C), Offline Balance (9F5F), transit data (DF72 / DF73); GPO and first / second GENERATE AC with Format 1 (Legacy Mode) / Format 2 (EMV Mode) checks and mandatory data per cryptogram type, 6984 / 6986; Annex B length rules in the *EMV Kernel 5 (C-5) data* decoder; *Combination Options* and *static Terminal Interchange Profile* decoders |
-| EMV Kernel 6 (Discover) | EMV Contactless Book C-6 v2.12 | Kernel 6 bitmaps for TTQ (9F66), Card Processing Requirements (9F71), Contactless CVR (9F53), CID and TVR; Card Feature Version / Descriptor (DF3A / DF3B), Card ID (DF3E), Data Storage Directory (DF3D, directory entries with integrity code check), Data Store (DF3F, transient / operator headers), Data Storage Update / Write Data Storage templates (BF10 / BF11), Extended Logging Data (DF3C), Offline Balance (D1), Program Identifier (DF70); commands GPO, DATA GPO and RESUME GPO (commit control P1), GET DATA (DF3D, D1), READ RECORD of Data Container records, PUT DATA (Data Store and issuer variants), UPDATE RECORD, APPLICATION BLOCK / UNBLOCK; GPO mandatory data check; *EMV Kernel 6 (C-6) data* and *Data Storage Write Results* decoders |
-| EMV Kernel 7 (UnionPay) | EMV Contactless Book C-7 v2.11 | Kernel 7 bitmaps for TTQ (9F66), Card Transaction Qualifiers (9F6C), AIP (82) and DF61; Card Authentication Related Data (9F69, fDDA version), Available Offline Spending Amount (9F5D, offline balance), Partner Proprietary Data (9F7C), Product Identification Information (9F63); GPO with mandatory data per cryptogram type and AFL checks, GET DATA (9F5D, 9F4F, 9F36), READ RECORD of the transaction log split with the Log Format; *EMV Kernel 7 (C-7) data* decoder |
-| EMV commands | EMV Book 3 §6.5 | SELECT, READ RECORD, GET PROCESSING OPTIONS (format 1/2), GENERATE AC (format 1/2), INTERNAL/EXTERNAL AUTHENTICATE, VERIFY (PIN block), GET DATA, PIN CHANGE/UNBLOCK, APPLICATION/CARD BLOCK, COMPUTE CRYPTOGRAPHIC CHECKSUM, EXCHANGE RELAY RESISTANCE DATA |
-| GlobalPlatform | GP Card Specification 2.3.1, Amendment D (SCP03) | INITIALIZE UPDATE (SCP01/02/03 responses), EXTERNAL AUTHENTICATE security level, INSTALL (every variant), LOAD, DELETE, GET STATUS (TLV and legacy responses, life cycle states, privileges), SET STATUS, PUT KEY, STORE DATA (DGI), CPLC, Card Recognition Data, Key Information Template |
-| Contactless | ISO/IEC 14443-3/-4 | ATQA, SAK, UID (manufacturer), REQA/WUPA/HLTA, ANTICOLLISION/SELECT (BCC), RATS, ATS (FSC, bit rates, FWT/SFGT), PPS, I/R/S blocks with the inner APDU, Type B REQB/ATQB/ATTRIB, CRC_A/CRC_B |
-| File formats | Kaitai Struct format library | Auto-detected by magic bytes and parsed into named fields with byte ranges |
-| Payments messaging | ISO 8583:1987 | Primary/secondary bitmaps to the list of data elements present |
-| ISO 8583 messages | ISO 8583:1987 (1993 tertiary bitmap) | Whole messages: length header (none, 2-byte binary, 4 ASCII digits), TPDU, MTI (version, class, function, origin), bitmaps, all 128 data elements in binary/BCD or ASCII encoding (LLVAR/LLLVAR, odd-length padding); PAN (Luhn), processing code, amounts with the DE 49 currency exponent, dates, POS entry mode, Track 2, response code, card acceptor name/location, DE 54 additional amounts, DE 55 ICC data as a full EMV TLV tree, PIN block, MAC |
-| BER-TLV | ISO/IEC 8825-1 | Multi-byte tags, short/long/indefinite lengths, constructed tags, 00 (or FF) padding |
-| ASN.1 / certificates and keys | ITU-T X.690 (BER/DER), RFC 5280, RFC 2986, RFC 5208/5958, RFC 8017, RFC 5915, RFC 5652, RFC 7292 | ASN.1 tab: PEM (several blocks), Base64 or hex input; every BER/DER element with tag class and number, definite/indefinite lengths, encapsulated DER inside BIT/OCTET STRINGs, INTEGER (decimal), OID (dotted + name), strings, UTCTime/GeneralizedTime; DER rule warnings. X.509 certificates (issuer/subject DN, validity with expiry check, key type and size, basicConstraints, keyUsage, extKeyUsage, subjectAltName, SKI/AKI, AIA, CRL DP, policies; SHA-1/SHA-256 fingerprints), CSRs, PKCS#8 / PKCS#1 / SEC1 private keys, SubjectPublicKeyInfo, CRLs, PKCS#7/CMS and PKCS#12 containers |
+| Command APDU | ISO/IEC 7816-4 | CLA (chaining, secure messaging, logical channels, proprietary class), INS names, P1/P2 per command, Lc/Le for every case including extended length |
+| Response APDU | ISO/IEC 7816-4 | Every status word (`61XX`, `63CX`, `6CXX` with values), and response data in the context of its command |
+| ATR | ISO/IEC 7816-3 | TS, T0, the TA/TB/TC/TD chain (Fi/Di, guard time, protocols, IFSC/BWI/CWI), historical bytes, TCK |
+| File control | ISO/IEC 7816-4 | FCI `6F`, FCP `62`, FMD `64`, OIDs |
+| Contactless frames | ISO/IEC 14443-3/-4 | ATQA, SAK, UID, REQA/WUPA/HLTA, anticollision/SELECT, RATS, ATS, PPS, I/R/S blocks with the inner APDU, Type B frames, CRC_A/CRC_B |
 
-Where a meaning is payment-scheme proprietary or edition-dependent, it is labelled RFU or proprietary instead of guessed. Treat the output as an aid, not a certified reference.
+### Traces, logs and captures
 
-## Features
+| Input | What happens |
+| --- | --- |
+| APDU traces | Lines starting with `>`/`<`, `C-APDU`/`R-APDU` or `TX`/`RX`. Each response is decoded in the context of its command. |
+| Reader / driver logs | Logs with `label >> [ hex ]`, `label = [ hex ]` or similar lines among other output. Only card APDUs (such as `pTxBuffer`/`ppRxBuffer`, `DATA APDU-CMD`/`-RSP`) are decoded, and repeated lines are merged. A timed-out exchange shows "no response". A summary lists what was skipped, with checkboxes to include any channel. The TLV tab decodes the TLV values in a log one by one. |
+| Frame captures (CSV) | Contactless analyser exports (`number;direction;frame name;frame bytes;…`). CRCs are checked, APDUs taken from I-blocks, chained blocks joined, WTX skipped, polling collapsed and card response times shown. |
+| Masked hex | Hex with `X` digits, such as `5A0854XXXXXXXX0010`, decodes with masked fields marked. A mask shorter than its declared length is padded so the rest still decodes. |
 
-- **Convert**: auto-detects or lets you choose the input format and shows the same bytes as hex, Base64 (standard or URL-safe), binary, UTF-8 text and pretty-printed JSON. Also Base32 / Base32hex, Base64url, percent-encoding, gzip / zlib / deflate (decompress and compress) and CBOR / MessagePack (JSON view and encoding from JSON); see the table above. Large files (MBs) are shown as previews with "Show all" and full-size Copy.
-- **Hex editor**: offset, hex and ASCII columns; overwrite and insert modes, undo/redo, go-to-offset, paging for large buffers. Edits flow back to the Convert tab.
-- **Compare**: side-by-side byte diff of two inputs (hex, Base64, binary, text, a file or the buffer). Aligned mode (Myers diff, `public/lib/diff.js`) shows changed, inserted and deleted bytes with gaps; positional mode compares the same offsets. Synchronised, virtualised hex + ASCII panes handle several MB, with a summary, Next / Previous difference (n / p) and a clickable list of difference ranges. Very different inputs fall back to positional, and the summary says so.
-- **APDU / Card**: the decoders above, with auto-detect (it lists the alternatives), a decoder picker, single data elements by tag, and built-in examples.
-- **Structure**: identifies file formats by their magic bytes and parses them into a field tree using [Kaitai Struct](https://kaitai.io/) specs (76 formats: images, archives, executables, file systems, media, network captures, fonts and more). Parsing runs offline in a Web Worker with time and size limits. See [public/lib/kaitai/README.md](public/lib/kaitai/README.md) for the format list and licensing.
-- **EMV crypto** (test keys only; computed in the browser, keys never stored or sent): DES / TDES / AES ECB and CBC, ISO 9797-1 padding 1 / 2, retail MAC and CBC-MAC (ISO 9797-1 alg. 3 / 1), AES and TDES CMAC, KCVs, key components (XOR) and parity, EMV ICC master key derivation (Book 2 options A and B), session keys (EMV common session key, Mastercard SKD), ARQC / TC / AAC with a CDOL1 data builder, ARPC methods 1 and 2, ISO 9564 PIN blocks (formats 0-4), Visa CVV / CVC. Each section shows its intermediate values and has an example (`public/lib/emv-crypto.js`, tested against FIPS 197, SP 800-38B, ISO 9797-1 and other published vectors).
-- **ASN.1**: certificate, key, CSR and CRL viewer for PEM / DER / BER (`public/lib/dec-asn1.js`), with a summary line ("X.509 v3 certificate, RSA 2048, CN=example.com, expires …"), fingerprints, DER strictness warnings and a field tree linked to a hex pane. Malformed input is reported, not thrown; nesting depth and element count are capped.
-- **Byte highlighting**: in the APDU / Card, TLV, Structure and ASN.1 tabs, clicking a decoded field highlights its bytes in a hex pane, and hovering a byte shows the field it belongs to.
-- **TLV**: BER-TLV decoder with tag names and interpretation, and an encoder that builds TLV from a JSON structure.
-- **JSON**: format (2 spaces, 4 spaces or tab), minify and validate, with line/column errors.
-- **Download**: by default the file is built in the browser (Blob), so there's no size limit and nothing is uploaded. Use attachment to save it, or inline to open it in a new tab as a safe type (text, JSON, PDF, images, audio, video). Alternatively, the server mode posts the bytes to `/api/download`, which returns `application/octet-stream` with `Content-Disposition: inline` or `attachment`. That endpoint is also what curl and scripts use.
-- **Hex editor tools**: select a byte range (Shift+click, drag, Shift+arrows), copy it as hex, a C/Java/Python array, Base64 or a hexdump, and paste hex. It also computes checksums and hashes (XOR/LRC, CRC-8/16/32/32C, CRC_A/CRC_B, Adler-32, MD5, SHA-1/256/384/512) and shows a data inspector (signed/unsigned integers and floats in little or big endian, BCD, dates, GUID).
-- **Drop or paste a file anywhere**: drag a file onto any tab (or paste a copied file outside a text box) and it is read locally, sniffed (JSON, APDU trace or reader log, ASN.1/PEM, ISO 8583, known binary formats, BER-TLV hex/Base64, text) and opened in the best tab, with an "Open in" chooser to pick another.
-- **Recent inputs (optional, off by default)**: the History button in the header can remember the inputs of the last 20 actions (Convert, Decode, Compare, Format, Parse, Encode, file loads into the hex editor) in this browser's localStorage, with Restore and Delete per entry and Clear history. Inputs over 256 KB are skipped; the EMV crypto and Download tabs are never recorded (`public/history.js`).
-- **Accessibility**: keyboard-operable tabs (arrow keys, linkable `#tab` URLs), labelled controls, visible focus, WCAG AA contrast in light and dark mode.
+### EMV
 
-## Run locally
+The EMV decoders follow the EMV books in this order. Each kernel has its own module in `public/lib/`.
 
-Requires Node.js 22 or later. There are no npm dependencies.
+| Book | Module | What is decoded |
+| --- | --- | --- |
+| EMV 4.4 Book 1: Application Independent ICC to Terminal Interface | `dec-emv.js` | Application selection: PSE / PPSE directories, FCI templates, AIDs, Application Priority Indicator, language and code table |
+| EMV 4.4 Book 2: Security and Key Management | `dec-emv.js` | RSA certificates and signatures (key size and recovered-data layout), ECC (XDA) certificates and signatures field by field, CA key index, exponents and remainders |
+| EMV 4.4 Book 3: Application Specification | `dec-emv.js` | Every Annex A data element with length and format checks; AIP, AUC, TVR, TSI, CVM List and Results, CID, IAC/TAC bitmaps; AFL, DOLs, Track 1/2, IAD; all EMV commands (SELECT, READ RECORD, GPO, GENERATE AC, VERIFY, GET DATA, …); biometric templates |
+| EMV 4.4 Book 4: Cardholder, Attendant and Acquirer Interface | `dec-emv.js` | Terminal Capabilities, Additional Terminal Capabilities, Terminal Type, Transaction Type, Account Type, Merchant Category Code, authorisation response codes |
+| Contactless Book A: Architecture and General Requirements | `dec-emv.js` | TTQ, user interface messages and statuses |
+| Contactless Book B: Entry Point | `dec-emv.js` | Kernel Identifier (9F2A) and Kernel Identifier-Terminal (96), POI Information (8B), Terminal Categories (9F3E), SDOL (9F3F), ASRPD, SEND POI INFORMATION |
+| Contactless Book C-2: Kernel 2 (Mastercard) v2.12 | `dec-c2.js` | All Annex A data objects; Kernel Configuration, Outcome Parameter Set, Error Indication, UIRD, data storage objects; relay resistance, GPO, GET / PUT DATA, GENERATE AC with CDOL1 and DSDOL split. Objects of earlier versions are marked as such. |
+| Contactless Book C-3: Kernel 3 (Visa) v2.12 | `dec-c3.js` | TTQ, CTQ, Form Factor Indicator, Card Authentication Related Data, offline spending amount, IAD, Integrated Data Storage; GPO and Extended GPO |
+| Contactless Book C-4: Kernel 4 (American Express) v2.12 | `dec-c4.js` | Reader capabilities (9F6D, 9F6E), Terminal Type - Modified, Card Interface and Payment Capabilities, Mobile CVM; GPO and GENERATE AC |
+| Contactless Book C-5: Kernel 5 (JCB) v2.12 | `dec-c5.js` | Terminal Interchange Profile, Terminal Compatibility Indicator, Issuer Update Parameter, Device Information, EMV and Legacy Mode; GPO and GENERATE AC |
+| Contactless Book C-6: Kernel 6 (Discover) v2.12 | `dec-c6.js` | Card Processing Requirements, Contactless CVR, Data Storage directory and data store, offline balance; GPO, DATA / RESUME GPO, GET / PUT DATA and the other Kernel 6 commands |
+| Contactless Book C-7: Kernel 7 (UnionPay) v2.11 | `dec-c7.js` | TTQ, CTQ, AIP, Card Authentication Related Data, offline balance, transaction log; GPO, GET DATA, READ RECORD of the log |
+| Contactless Book C-8: Kernel 8 v1.2 | `dec-c8.js` | Kernel and Card Qualifiers, Card Key Data, Data Envelopes, Card TVR, Cardholder Verification Decision, Outcome Parameter Set; relay resistance, READ DATA / WRITE DATA, encrypted `DA` records, GENERATE AC |
 
-```sh
-npm start            # http://localhost:8080
-PORT=3000 npm start  # different port
-npm test             # unit and API tests
-```
+**Kernel-specific meanings.** Some tags mean different things in different kernels. The *Kernel* select in the APDU / Card and TLV tabs chooses which meaning to show (Auto, Generic EMV, or Kernels 2 to 8). On Auto, the app works out the kernel from, in order:
 
-Environment variables:
+1. data or commands that only one kernel uses;
+2. the PPSE Kernel Identifier of the selected application;
+3. the AID's scheme prefix (RID). This is a guess, and the output says so.
 
-| Variable         | Default    | Purpose                              |
-| ---------------- | ---------- | ------------------------------------ |
-| `PORT`           | `8080`     | Port to listen on                    |
-| `HOST`           | `0.0.0.0`  | Interface to bind                    |
+When the kernel is still unknown, you see the generic meaning plus an "In Kernel N: …" note for each kernel that defines the tag.
+
+### Other payment and security standards
+
+| Area | Specification | What is decoded |
+| --- | --- | --- |
+| GlobalPlatform | GP Card Specification 2.3.1, Amendment D (SCP03) | INITIALIZE UPDATE (SCP01/02/03), EXTERNAL AUTHENTICATE, INSTALL, LOAD, DELETE, GET STATUS, SET STATUS, PUT KEY, STORE DATA, CPLC, Card Recognition Data |
+| ISO 8583 messages | ISO 8583:1987 (and the 1993 tertiary bitmap) | Length header, TPDU, MTI, bitmaps and all 128 data elements in binary/BCD or ASCII; DE 55 as a full EMV tree |
+| BER-TLV | ISO/IEC 8825-1 | Multi-byte tags, short / long / indefinite lengths, constructed tags, padding |
+
+## Other decoders
+
+| Area | Specification | What is decoded |
+| --- | --- | --- |
+| ASN.1, certificates and keys | ITU-T X.690, RFC 5280, 2986, 5208/5958, 8017, 5915, 5652, 7292 | Every BER/DER element, OIDs with names, encapsulated DER. X.509 certificates (names, validity with expiry check, key type and size, extensions, fingerprints), CSRs, private and public keys, CRLs, PKCS#7/CMS and PKCS#12 |
+| File formats | Kaitai Struct format library | 76 formats, detected by magic bytes and parsed into named fields with byte ranges, in a Web Worker with time and size limits. See [public/lib/kaitai/README.md](public/lib/kaitai/README.md). |
+
+## Install as an app / offline
+
+The page is a Progressive Web App. After your first visit it keeps a copy of every file, so all tools work even with the container stopped. Browsers that support it offer to install it, for example *Install app* in Chrome or Edge, or *Add to Home Screen* on a phone.
+
+- **Updates:** when a new release is available, the page shows *A new version is available* with a *Reload* button. The footer shows the running version.
+- **Offline:** an *Offline* badge appears when there is no network. Server-mode downloads need the server; browser downloads still work.
+- **Secure context needed:** offline mode and installing only work on `http://localhost` or HTTPS. From another device over plain HTTP (for example `http://192.168.1.10:8080`) the app works but can't be installed; put it behind an HTTPS reverse proxy for that.
+
+How updates work: `server.js` builds a manifest (`/precache.json`) with the release version and the SHA-256 of every file, and stamps its build id into `sw.js`. Any changed file makes the browser install the new version. `/api/*` and `/healthz` are never cached.
+
+## Configuration
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `PORT` | `8080` | Port to listen on |
+| `HOST` | `0.0.0.0` | Interface to bind |
 | `MAX_BODY_BYTES` | `10485760` | Largest accepted download body (10 MiB) |
-| `APP_VERSION`    | `dev`      | Release version shown in the page footer (set by the image build) |
-| `PUBLIC_DIR`     | `public/`  | Folder the frontend is served from |
+| `APP_VERSION` | `dev` | Release version shown in the page footer (set by the image build) |
+| `PUBLIC_DIR` | `public/` | Folder the frontend is served from |
 
-## Run with Docker
-
-Prebuilt images (linux/amd64 and linux/arm64) are published by GitHub Actions on every push to `main`, tagged `latest` and with the release date (`yy.mm.dd`):
+With Docker, pass them with `-e`:
 
 ```sh
-docker run --rm -p 127.0.0.1:8080:8080 ghcr.io/jaloonz/dataformatconverter:latest
-# or from Docker Hub
-docker run --rm -p 127.0.0.1:8080:8080 docker.io/jaloonz/dataformatconverter:latest
-# open http://localhost:8080
+docker run --rm -p 127.0.0.1:3000:3000 -e PORT=3000 -e MAX_BODY_BYTES=52428800 ghcr.io/jaloonz/dataformatconverter:latest
 ```
 
-Binding to `127.0.0.1` keeps the app private to your machine. Leave the address out (`-p 8080:8080`) to share it on your network. The container needs no network access at all, and runs read-only:
+The container needs no network access and can run read-only:
 
 ```sh
 docker run --rm -p 127.0.0.1:8080:8080 --read-only --cap-drop ALL --security-opt no-new-privileges ghcr.io/jaloonz/dataformatconverter:latest
 ```
 
-Build it yourself:
-
-```sh
-docker build -t dataformatconverter .
-docker run --rm -p 127.0.0.1:8080:8080 dataformatconverter
-```
-
-The `Dockerfile` is multi-stage: the first stage runs the test suite on `node:22-alpine`, and the second copies only the app into a distroless Node.js 22 image that runs as a non-root user and has no shell or package manager. The image includes a health check on `/healthz`.
-
-Use a different port, or raise the download size limit:
-
-```sh
-docker run --rm -p 127.0.0.1:3000:3000 -e PORT=3000 -e MAX_BODY_BYTES=52428800 dataformatconverter
-```
-
-## Install as an app / offline
-
-The page is a Progressive Web App. After the first visit, a service worker (`public/sw.js`) keeps a copy of every app file, so the page opens and all tools work with no connection to the server. Browsers that support it offer to install it (for example *Install app* in Chrome or Edge's address bar, or *Add to Home Screen* on a phone). Only `Via the server` downloads need the server: while it is unreachable the Download tab says so, and `In the browser` downloads still work. An *Offline* badge shows when the device has no network.
-
-Updates: `server.js` builds a precache manifest (`/precache.json`: the release version and the SHA-256 of every file it serves) and stamps its build id into `sw.js`, so any changed file makes the browser install the new version. When it is ready, the page shows *A new version is available* with a *Reload* button; until then the installed version keeps running. The footer shows the running version. `sw.js`, `precache.json`, `manifest.webmanifest` and the other files are sent with `Cache-Control: no-cache`, and `/api/*` and `/healthz` always go to the server and are never cached.
-
-Service workers only run in a secure context: `http://localhost` / `http://127.0.0.1` (as in the Docker examples above) or HTTPS. Opened over plain HTTP from another device (for example `http://192.168.1.10:8080` on a LAN), the app works but can't be installed or used offline; put it behind an HTTPS reverse proxy for that.
-
-## Continuous integration
-
-`.github/workflows/docker.yml` runs the unit tests and, in parallel, browser and accessibility tests (`test/e2e`, [Playwright](https://playwright.dev/) on Chromium with [axe-core](https://github.com/dequelabs/axe-core)). The browser tests open every tab, exercise each tool, check downloads and the cross-site `403`, and fail on any console error, CSP violation, request to another origin, or serious / critical accessibility violation in light or dark mode; on failure the HTML report is uploaded as the `playwright-report` artifact. Playwright and axe are dev dependencies only: the app and the image still have no npm dependencies. To run them locally:
-
-```sh
-npm ci && npx playwright install --with-deps chromium
-npm run test:e2e
-```
-
-When both pass, the workflow builds a multi-arch image and pushes it to:
-
-- **GitHub Container Registry**: `ghcr.io/jaloonz/dataformatconverter`. This uses the built-in `GITHUB_TOKEN`, so no setup is needed.
-- **Docker Hub**: [`docker.io/jaloonz/dataformatconverter`](https://hub.docker.com/r/jaloonz/dataformatconverter). This uses the repository secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` (a Docker Hub access token). If they are removed, this push is skipped and the ghcr.io push still runs. The Docker Hub description is updated from this README on each push to `main`.
-
-Each build is also scanned with [Trivy](https://trivy.dev/): results go to the repository's *Security → Code scanning* page, and the build fails on fixable critical or high vulnerabilities. Base images are pinned by digest, and [Renovate](https://docs.renovatebot.com/) (`renovate.json`) opens weekly pull requests to refresh those digests and the GitHub Actions versions.
-
-Tags: `latest` (default branch), `sha-<commit>`, and `1.2.3` / `1.2` for `v1.2.3` git tags. Pull requests build the image but don't push it.
-
-## Releases
-
-Releases are named by date, `yy.mm.dd`, and listed in [CHANGELOG.md](CHANGELOG.md). Every push to `main` that passes the pipeline publishes the image as `latest` and as that day's date tag (for example `26.12.25`), plus `sha-<commit>`. The pipeline then creates the git tag and the GitHub Release of the same name, with the changelog section and an SPDX SBOM. A later release on the same day replaces that day's release: the tag, the GitHub Release and the date image tag all move to the newer commit. Earlier days are never changed. Every published image carries SBOM and SLSA provenance attestations:
-
-```sh
-docker pull ghcr.io/jaloonz/dataformatconverter:26.12.25
-docker pull docker.io/jaloonz/dataformatconverter:26.12.25
-docker buildx imagetools inspect ghcr.io/jaloonz/dataformatconverter:26.12.25 --format '{{ json .SBOM }}'
-docker buildx imagetools inspect ghcr.io/jaloonz/dataformatconverter:26.12.25 --format '{{ json .Provenance }}'
-```
-
 ## Security
 
 - The page loads nothing from other origins and runs under a strict Content-Security-Policy (`script-src 'self'`, no inline code, `frame-ancestors 'none'`, `object-src 'none'`, `base-uri 'none'`).
-- `/api/download` only accepts requests from the app's own page (`Sec-Fetch-Site: same-origin`) or from non-browser clients such as curl. Other websites get `403`, so they can't push files to you through the app or tie up the server. Downloads are always `application/octet-stream` with `nosniff` and a `sandbox` CSP. Filenames are stripped of path separators, control characters and bidi overrides.
-- Request bodies are capped (`MAX_BODY_BYTES`, `413` when exceeded), slow clients time out, and parsers run in linear time on crafted input.
-- None of your input data is stored in the browser unless you turn on History (off by default). Then recent inputs are kept only in this browser's localStorage on this device and never sent anywhere; EMV crypto keys, PINs and data are never recorded (enforced by a deny-list in `public/history.js`), and turning History off deletes everything it stored.
-- Bind the container to `127.0.0.1` (as in the examples above) unless you want other devices on your network to reach it.
+- `/api/download` only accepts requests from the app's own page or from non-browser clients such as curl. Other websites get `403`. Downloads are always `application/octet-stream` with `nosniff` and a `sandbox` CSP, and filenames are cleaned of path separators, control characters and bidi overrides.
+- Request bodies are capped (`413` when too large), slow clients time out, and the parsers run in linear time on crafted input.
+- Nothing you enter is stored unless you turn on History. History keeps inputs only in this browser, never records EMV crypto keys, PINs or data, and deletes everything when turned off.
+- Bind the container to `127.0.0.1` unless other devices should reach it.
 
 ## API
 
@@ -234,7 +247,7 @@ Errors return a JSON body such as `{"error":"Hex string has an odd number of dig
 
 Returns `{"status":"ok"}`.
 
-## TLV encoder format
+### TLV encoder format
 
 The encoder takes an array of nodes. Each node has a hex `tag` and one of `value` (hex), `text` (UTF-8) or `children` (array of nodes):
 
@@ -252,7 +265,42 @@ The encoder takes an array of nodes. Each node has a hex `tag` and one of `value
 
 Lengths are encoded in definite form (short form below 128 bytes, long form above).
 
-## Project layout
+## Development
+
+```sh
+npm test                                     # unit and API tests (node:test)
+npm ci && npx playwright install --with-deps chromium
+npm run test:e2e                             # browser and accessibility tests
+docker build -t dataformatconverter .        # build the image yourself
+```
+
+The `Dockerfile` has two stages: it runs the test suite on `node:22-alpine`, then copies only the app into a distroless Node.js 22 image that runs as a non-root user with no shell. The image has a health check on `/healthz`.
+
+### Continuous integration
+
+`.github/workflows/docker.yml` runs on every push and pull request:
+
+1. **Tests:** unit tests, plus browser tests ([Playwright](https://playwright.dev/) with [axe-core](https://github.com/dequelabs/axe-core)) that open every tab and fail on any console error, CSP violation, request to another origin or serious accessibility issue.
+2. **Scan:** [Trivy](https://trivy.dev/) scans the image; the build fails on fixable critical or high vulnerabilities. Results go to *Security → Code scanning*.
+3. **Publish:** a multi-arch image is pushed to `ghcr.io/jaloonz/dataformatconverter` and [`docker.io/jaloonz/dataformatconverter`](https://hub.docker.com/r/jaloonz/dataformatconverter) (the Docker Hub push uses the `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` secrets and is skipped without them). Pull requests build but don't push.
+
+Base images are pinned by digest, and [Renovate](https://docs.renovatebot.com/) (`renovate.json`) opens weekly pull requests to update them and the GitHub Actions versions.
+
+### Releases
+
+Releases are named by date (`yy.mm.dd`) and listed in [CHANGELOG.md](CHANGELOG.md). Every push to `main` that passes the pipeline:
+
+- tags the image `latest`, the day's date (for example `26.12.26`) and `sha-<commit>`;
+- creates the git tag and GitHub Release of that date, with the changelog section and an SPDX SBOM.
+
+A later build on the same day replaces that day's release, tag and date image. Earlier days are never changed. Each image also carries SBOM and SLSA provenance attestations:
+
+```sh
+docker buildx imagetools inspect ghcr.io/jaloonz/dataformatconverter:26.12.26 --format '{{ json .SBOM }}'
+docker buildx imagetools inspect ghcr.io/jaloonz/dataformatconverter:26.12.26 --format '{{ json .Provenance }}'
+```
+
+### Project layout
 
 ```
 server.js            Node HTTP server (static files, /api/download, /healthz, sw.js and precache.json)
