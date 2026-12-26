@@ -13,6 +13,7 @@ Paste hex, Base64, binary, text or JSON, or drop in a file, and the app converts
 - [Conversions](#conversions)
 - [Card and payment decoders](#card-and-payment-decoders)
 - [Other decoders](#other-decoders)
+- [Archives](#archives)
 - [Install as an app / offline](#install-as-an-app--offline)
 - [Configuration](#configuration)
 - [Security](#security)
@@ -52,6 +53,7 @@ Binding to `127.0.0.1` keeps the app private to your machine. Use `-p 8080:8080`
 | **EMV crypto** | DES / TDES / AES, MACs and CMAC, KCVs, EMV key derivation, ARQC / ARPC, PIN blocks and CVV, for **test keys only**. Keys are never stored or sent. |
 | **TLV** | BER-TLV decoder with tag names, and an encoder that builds TLV from JSON. |
 | **Structure** | Recognises file formats by their magic bytes and parses them with [Kaitai Struct](https://kaitai.io/) (76 formats: images, archives, executables, file systems, captures, fonts and more). |
+| **Archive** | Opens ZIP (including ZIP64), 7z, TAR, TAR.GZ / TGZ and gzip: lists the entries, checks CRCs, extracts single files or everything, and browses archives nested inside archives. Creates ZIP, TAR, TAR.GZ, gzip and 7z from your files. |
 | **ASN.1** | Certificates, keys, CSRs and CRLs in PEM, DER or BER, with a summary, fingerprints and DER warnings. |
 | **JSON** | Format, minify and validate, keeping big numbers and duplicate keys exactly as written. |
 | **Download** | Saves the bytes as a file (attachment) or opens them in a new tab (inline). Built in the browser by default; a server mode is also available. |
@@ -169,6 +171,17 @@ When the kernel is still unknown, you see the generic meaning plus an "In Kernel
 | --- | --- | --- |
 | ASN.1, certificates and keys | ITU-T X.690, RFC 5280, 2986, 5208/5958, 8017, 5915, 5652, 7292 | Every BER/DER element, OIDs with names, encapsulated DER. X.509 certificates (names, validity with expiry check, key type and size, extensions, fingerprints), CSRs, private and public keys, CRLs, PKCS#7/CMS and PKCS#12 |
 | File formats | Kaitai Struct format library | 76 formats, detected by magic bytes and parsed into named fields with byte ranges, in a Web Worker with time and size limits. See [public/lib/kaitai/README.md](public/lib/kaitai/README.md). |
+
+### Archives
+
+| Format | Open | Create | Notes |
+| --- | --- | --- | --- |
+| ZIP | ✓ | ✓ stored or deflate | ZIP64, UTF-8 and CP437 names, data descriptors, timestamps and unix modes. Encrypted entries and methods other than stored / deflate are listed but not extracted. |
+| 7z | ✓ | ✓ LZMA or copy | Reads LZMA, LZMA2, Deflate, copy and the BCJ, BCJ2 and Delta filters, with compressed headers. PPMd, BZip2 and AES-encrypted archives are listed with a "not supported" note. |
+| TAR | ✓ | ✓ | ustar, pax, GNU long names and v7, with header checksums checked. |
+| gzip, TAR.GZ / TGZ | ✓ | ✓ | A tar inside a gzip file is listed as TAR.GZ. |
+
+Output is capped at 256 MiB and 100,000 entries, so a decompression bomb is refused. Dropped archive files open in this tab.
 
 ## Install as an app / offline
 
@@ -332,6 +345,8 @@ public/lib/dec-asn1.js     ASN.1 BER/DER parser, PEM, X.509 / PKCS describer (AS
 public/lib/diff.js         Byte diff (Myers O(ND) with limits, positional mode, moved blocks) (Diff tab: public/diff.js)
 public/lib/textdiff.js     Line diff, changed words, moved blocks, unified diff
 public/lib/textenc.js      Character encodings and line endings (Text tab: public/text.js)
+public/lib/archive.js      ZIP, TAR and gzip read / write (Archive tab: public/archive.js)
+public/lib/sevenzip.js     7z reader and writer (LZMA / LZMA2 codec, BCJ / BCJ2 / Delta filters)
 public/history.js          Optional recent inputs history (localStorage, off by default)
 docs/DECODER-CONTRACT.md   How decoder modules plug into the core
 public/style.css     Styles (light and dark)

@@ -143,3 +143,21 @@ test('works without optional dependencies (no Codec, no Structure)', () => {
   assert.strictEqual(Drop.route(PNG, {}).tab, 'hexeditor');
   assert.strictEqual(Drop.route(enc('just text'), {}).tab, 'convert');
 });
+
+test('archives open in the Archive tab when it is available; Structure otherwise', async () => {
+  const Archive = require(path.join(__dirname, '..', 'public', 'lib', 'archive.js'));
+  const zip = await Archive.create('zip', [{ name: 'a.txt', data: 'hello' }]);
+  const tar = await Archive.create('tar', [{ name: 'a.txt', data: 'hello' }]);
+  const tgz = await Archive.create('tar.gz', [{ name: 'a.txt', data: 'hello' }]);
+  const gz = await Archive.create('gzip', [{ name: 'a.txt', data: 'hello' }]);
+  const sz = hex('377ABCAF271C0004 00000000 0000000000000000 0000000000000000 00000000');
+  for (const [b, what] of [[zip, /ZIP archive/], [tar, /TAR archive/], [tgz, /gzip archive/], [gz, /gzip archive/], [sz, /7z archive/]]) {
+    const r = route(b, { archive: Archive });
+    assert.strictEqual(r.tab, 'archive');
+    assert.match(r.reason, what);
+  }
+  assert.strictEqual(route(zip).tab, 'structure', 'without the Archive tab, Kaitai still recognises ZIP');
+  assert.strictEqual(route(gz).tab, 'structure');
+  assert.strictEqual(route(enc('Plain text that mentions ustar and PK headers.\n'), { archive: Archive }).tab, 'convert', 'text is not an archive');
+  assert.strictEqual(route(PNG, { archive: Archive }).tab, 'structure');
+});

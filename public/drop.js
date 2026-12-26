@@ -27,9 +27,9 @@
 
   const TAB_TITLES = {
     hexeditor: 'Hex editor', structure: 'Structure', tlv: 'TLV', apdu: 'APDU / Card', asn1: 'ASN.1', json: 'JSON', convert: 'Convert',
-    compareA: 'Compare A', compareB: 'Compare B', text: 'Text',
+    compareA: 'Compare A', compareB: 'Compare B', text: 'Text', archive: 'Archive',
   };
-  const CHOOSER_ORDER = ['hexeditor', 'structure', 'tlv', 'apdu', 'asn1', 'json', 'convert', 'compareA', 'compareB', 'text'];
+  const CHOOSER_ORDER = ['hexeditor', 'archive', 'structure', 'tlv', 'apdu', 'asn1', 'json', 'convert', 'compareA', 'compareB', 'text'];
 
   // Same rule as app.js looksLikeTrace (used when app.js does not expose it).
   const TRACE_LINE_RE = /^(>|<|-?>|<-?|c-?apdu|r-?apdu|tx|rx|cmd|rsp|command|response)/i;
@@ -83,7 +83,8 @@
   //   u8:  Uint8Array (the file)
   //   env: { name, Codec, looksLikeTrace(text), structureDetect(u8, { filename }) -> [{ id, title, confidence, reason }],
   //          asn1: { looksLikeDer(u8) } | null (only when the ASN.1 tab can load data),
-  //          iso8583: { looksLike(u8), mode } | null }
+  //          iso8583: { looksLike(u8), mode } | null,
+  //          archive: { sniff(u8) -> 'zip' | '7z' | 'tar' | 'gzip' | null } | null (only when the Archive tab can load data) }
   // Returns { tab, reason, text (string | null), apduText?, apduMode?, tlvText?, tlvFormat? }.
   function route(u8, env) {
     const e = env || {};
@@ -100,6 +101,11 @@
     }
     // 2. APDU trace
     if (trimmed && trace(trimmed)) return out('apdu', 'the text looks like an APDU trace (> command / < response lines)', { apduText: trimmed, apduMode: 'trace' });
+    // 2b. Archives (ZIP, 7z, TAR, gzip) open in the Archive tab; Structure stays in the chooser
+    if (e.archive && text === null) {
+      const fmt = safe(() => e.archive.sniff(u8));
+      if (fmt) return out('archive', 'it is a ' + (ARCHIVE_TITLES[fmt] || fmt) + ' archive');
+    }
     // 3. ASN.1: PEM text or DER bytes
     const pem = trimmed ? PEM_RE.exec(trimmed) : null;
     if (pem && e.asn1) return out('asn1', 'the text is a PEM block (' + pem[1].trim() + ')');
@@ -144,6 +150,7 @@
   }
 
   function safe(fn) { try { return fn(); } catch (e) { return null; } }
+  const ARCHIVE_TITLES = { zip: 'ZIP', '7z': '7z', tar: 'TAR', gzip: 'gzip', 'tar.gz': 'TAR.GZ' };
 
   // ---------------------------------------------------------------------------
   // Browser UI
@@ -180,6 +187,10 @@
       }
       return { looksLike: (b) => !!fn(b), mode };
     }
+    function archiveEnv() {
+      const A = win.Archive;
+      return A && typeof A.sniff === 'function' && win.AppPanels && win.AppPanels.archive ? A : null;
+    }
     function env(name) {
       const p = P();
       return {
@@ -189,6 +200,7 @@
         structureDetect: win.StructureCore && typeof win.StructureCore.detect === 'function' ? win.StructureCore.detect : null,
         asn1: asn1Env(),
         iso8583: iso8583Env(),
+        archive: archiveEnv(),
       };
     }
 
@@ -247,6 +259,7 @@
       if (tab === 'asn1') return !!asn1Env();
       if (tab === 'compareA' || tab === 'compareB') return !!(win.AppPanels && win.AppPanels.compare);
       if (tab === 'text') return !!(win.AppPanels && win.AppPanels.text);
+      if (tab === 'archive') return !!(win.AppPanels && win.AppPanels.archive);
       return !!doc.querySelector('.tab[data-tab="' + tab + '"]');
     }
     // Why a tab cannot show this file ('' when it can).
@@ -355,6 +368,14 @@
       r.onabort = () => { if (reader === r) reader = null; };
       r.readAsArrayBuffer(file);
     }
+
+    // Open bytes from another tab (e.g. an archive entry) as if the file had been dropped.
+    win.DropRoute.open = function (u8, name) {
+      const nm = String(name || 'data.bin');
+      const c = { u8, name: nm, decision: route(u8, env(nm)), tab: null };
+      current = c;
+      openAndReport(c.decision.tab, c, true);
+    };
 
     function hideBar() {
       bar.hidden = true;

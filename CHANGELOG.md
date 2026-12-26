@@ -11,6 +11,7 @@ First versioned release. Everything runs in the browser; the server only serves 
 - gzip, zlib and raw deflate decode (with header and checksum details) and encode; CBOR and MessagePack to and from JSON.
 - Hex editor with insert and overwrite modes, undo, range selection, checksums, hashes and a data inspector.
 - Diff tab (was Compare): binary diff with changed, inserted and deleted bytes marked, and a text diff (side by side or unified, changed words marked, ignore white space / case / line endings, copy as a unified diff). Both detect moved blocks.
+- Archive tab: open ZIP (ZIP64), 7z (LZMA, LZMA2, Deflate, BCJ, BCJ2, Delta), TAR (ustar, pax, GNU) and gzip / TAR.GZ, check CRCs, extract entries or everything as a ZIP, browse nested archives; create ZIP, TAR, TAR.GZ, gzip and 7z (LZMA or copy) in the browser.
 - Text tab: character encoding conversion (UTF-8, UTF-16 and UTF-32 LE/BE, US-ASCII, ISO-8859-1, ISO-8859-15, Windows-1252, CP437, EBCDIC IBM037 and IBM1047) with BOM detection and handling, invalid byte offsets and unrepresentable characters reported; line ending detection and conversion (CRLF, LF, CR).
 - JSON formatter, minifier and validator that keeps numbers and duplicate keys exactly as written.
 - Download as `application/octet-stream` (or another safe type) inline or as an attachment, in the browser or through the server.

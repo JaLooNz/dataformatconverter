@@ -56,6 +56,18 @@ const FILL = {
     await expect(page.locator('#txInvalidList li')).toHaveCount(1);
     await expect(page.locator('#txUnrepNote')).toBeVisible();
   },
+  async archive(page) {
+    // a listing with a warning (".." in a name), an encrypted entry and a tested entry, plus files to create from
+    const Archive = require('../../public/lib/archive.js');
+    const z = Buffer.from(await Archive.create('zip', [{ name: 'xx/evil.txt', data: 'e' }, { name: 'dir/ok.txt', data: 'ok' }, { name: 'dir/', dir: true }], { method: 'stored' }));
+    for (let i = z.indexOf('xx/evil'); i >= 0; i = z.indexOf('xx/evil', i + 1)) z.write('../', i, 'latin1');
+    z.writeUInt16LE(1, z.indexOf(Buffer.from([0x50, 0x4b, 1, 2])) + 8);
+    await page.setInputFiles('#arFile', { name: 'a11y.zip', mimeType: 'application/zip', buffer: z });
+    await expect(page.locator('#arRows tr')).toHaveCount(3);
+    await page.click('#arTestAll');
+    await page.setInputFiles('#arAddFiles', [{ name: 'add.txt', mimeType: 'text/plain', buffer: Buffer.from('added') }]);
+    await expect(page.locator('#arFiles li')).toHaveCount(1);
+  },
   async json(page) { await page.fill('#jsonText', '{"a":1,}'); await page.click('#jsonFormat'); await expect(page.locator('#jsonError')).not.toBeEmpty(); },
 };
 

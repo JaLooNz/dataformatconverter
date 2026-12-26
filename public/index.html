@@ -31,6 +31,7 @@
       <button class="tab" data-tab="emvcrypto" role="tab" id="tabbtn-emvcrypto" aria-controls="tab-emvcrypto" aria-selected="false" tabindex="-1">EMV crypto</button>
       <button class="tab" data-tab="tlv" role="tab" id="tabbtn-tlv" aria-controls="tab-tlv" aria-selected="false" tabindex="-1">TLV</button>
       <button class="tab" data-tab="structure" role="tab" id="tabbtn-structure" aria-controls="tab-structure" aria-selected="false" tabindex="-1">Structure</button>
+      <button class="tab" data-tab="archive" role="tab" id="tabbtn-archive" aria-controls="tab-archive" aria-selected="false" tabindex="-1">Archive</button>
       <button class="tab" data-tab="asn1" role="tab" id="tabbtn-asn1" aria-controls="tab-asn1" aria-selected="false" tabindex="-1">ASN.1</button>
       <button class="tab" data-tab="json" role="tab" id="tabbtn-json" aria-controls="tab-json" aria-selected="false" tabindex="-1">JSON</button>
       <button class="tab" data-tab="download" role="tab" id="tabbtn-download" aria-controls="tab-download" aria-selected="false" tabindex="-1">Download</button>
@@ -576,6 +577,69 @@
       <p class="muted">Identifies the format of the current buffer (the Convert tab / hex editor bytes) by its signature and parses it into fields with byte ranges, using Kaitai Struct (kaitai.io) format specifications from kaitai_struct_formats (permissively licensed ones only; see <code>public/lib/kaitai/LICENSES.md</code>). Everything runs locally in the browser.</p>
     </section>
 
+    <!-- Archive: ZIP / 7z / TAR / gzip (archive.js, lib/archive.js, lib/sevenzip.js) -->
+    <section id="tab-archive" class="panel" role="tabpanel" aria-labelledby="tabbtn-archive" tabindex="0">
+      <h2 class="visually-hidden">Archive: ZIP, 7z, TAR and gzip</h2>
+      <h3 id="arOpenTitle" class="ar-h">Open an archive</h3>
+      <div class="row" role="group" aria-labelledby="arOpenTitle">
+        <label class="file-btn">Load file<input type="file" id="arFile" class="visually-hidden"></label>
+        <button id="arBuf" type="button" title="Open the current buffer (Convert tab / hex editor bytes) as an archive">Use buffer</button>
+        <button id="arCloseBtn" type="button" disabled>Close</button>
+      </div>
+      <p id="arErr" class="field-error" role="alert"></p>
+      <nav id="arCrumbs" class="ar-crumbs" aria-label="Nested archives" hidden></nav>
+      <div id="arInfo" class="ar-info" hidden>
+        <h3 id="arInfoTitle" class="ar-h"></h3>
+        <ul id="arFacts" class="ar-facts" aria-labelledby="arInfoTitle"></ul>
+        <div id="arWarnBox" hidden>
+          <p id="arWarnTitle" class="tx-warn"></p>
+          <ul id="arWarnings" class="tx-list" aria-labelledby="arWarnTitle"></ul>
+        </div>
+      </div>
+      <div id="arListBox" hidden>
+        <div class="row ar-tools">
+          <label>Filter <input type="search" id="arFilter" spellcheck="false" autocomplete="off" placeholder="part of a name" aria-describedby="arListNote"></label>
+          <button id="arTestAll" type="button" title="Decompress every entry and check its CRC32">Test all</button>
+          <button id="arExtractAll" type="button" title="Download every file of this archive as one ZIP archive">Extract all as ZIP</button>
+        </div>
+        <p id="arListNote" class="muted" aria-live="polite"></p>
+        <div class="he-table-wrap ar-wrap" tabindex="0" role="region" aria-labelledby="arListTitle">
+          <table class="he-table ar-table">
+            <caption id="arListTitle" class="visually-hidden">Archive entries</caption>
+            <thead><tr><th scope="col">Name</th><th scope="col" class="ar-num">Size</th><th scope="col" class="ar-num">Packed</th><th scope="col" class="ar-num">Ratio</th><th scope="col">Modified</th><th scope="col">Method</th><th scope="col">Check</th><th scope="col">Actions</th></tr></thead>
+            <tbody id="arRows"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <h3 id="arCreateTitle" class="ar-h ar-create-h">Create an archive</h3>
+      <div class="row" role="group" aria-labelledby="arCreateTitle">
+        <label class="file-btn">Add files<input type="file" id="arAddFiles" multiple class="visually-hidden"></label>
+        <label>Buffer file name <input type="text" id="arBufName" value="buffer.bin" spellcheck="false" autocomplete="off"></label>
+        <button id="arAddBuf" type="button" title="Add the current buffer (Convert tab / hex editor bytes) as a file">Add buffer as file</button>
+        <button id="arClearFiles" type="button" disabled>Remove all</button>
+      </div>
+      <p id="arCreateErr" class="field-error" role="alert"></p>
+      <p id="arFilesNote" class="muted">No files added yet.</p>
+      <ul id="arFiles" class="ar-files" aria-label="Files to put in the archive"></ul>
+      <div class="row">
+        <label>Format
+          <select id="arFormat">
+            <option value="zip">ZIP (deflate)</option>
+            <option value="zip-stored">ZIP (stored, no compression)</option>
+            <option value="tar">TAR</option>
+            <option value="tar.gz">TAR.GZ</option>
+            <option value="gzip">GZIP (one file)</option>
+          </select>
+        </label>
+        <label>File name <input type="text" id="arOutName" value="archive.zip" spellcheck="false" autocomplete="off"></label>
+        <button id="arCreate" type="button" class="primary" disabled>Create &amp; download</button>
+        <button id="arCreateUse" type="button" disabled title="Create the archive and make it the working buffer">Create &amp; use as buffer</button>
+      </div>
+      <p id="arCreateInfo" class="muted" aria-live="polite"></p>
+      <p class="muted">Lists, tests and extracts <b>ZIP</b> (stored and deflate, ZIP64, UTF-8 and CP437 names), <b>7z</b>, <b>TAR</b> (ustar, pax, GNU and v7), <b>gzip</b> and <b>TAR.GZ</b> archives, and creates them from files you add. Entries that are archives themselves can be browsed with <b>Browse</b>; the path above the list goes back. Encrypted entries and other compression methods (deflate64, bzip2, LZMA in ZIP, zstd, ...) are listed but cannot be extracted. Names with absolute paths, <code>..</code> or backslashes are reported as warnings; downloads only ever use the last part of a name. Decompression stops at 256 MiB in total so a decompression bomb cannot exhaust memory. Everything runs locally in the browser.</p>
+    </section>
+
     <!-- ASN.1: certificates, keys, CSRs, CRLs (BER / DER / PEM) -->
     <section id="tab-asn1" class="panel" role="tabpanel" aria-labelledby="tabbtn-asn1" tabindex="0">
       <h2 class="visually-hidden">ASN.1 / certificates and keys</h2>
@@ -705,6 +769,9 @@ curl -X POST http://localhost:8080/api/download \
   <script src="text.js"></script>
   <script src="lib/emv-crypto.js"></script>
   <script src="emv-crypto.js"></script>
+  <script src="lib/sevenzip.js"></script>
+  <script src="lib/archive.js"></script>
+  <script src="archive.js"></script>
   <script src="drop.js"></script>
   <script src="pwa.js"></script>
   <script src="history.js"></script>
