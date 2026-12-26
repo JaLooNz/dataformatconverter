@@ -45,8 +45,9 @@ Binding to `127.0.0.1` keeps the app private to your machine. Use `-p 8080:8080`
 | Tab | What it does |
 | --- | --- |
 | **Convert** | Shows the same bytes as hex, Base64, binary, UTF-8 text and JSON. Also Base32, Base64url, percent-encoding, gzip / zlib / deflate and CBOR / MessagePack. Auto-detects the input format. |
+| **Text** | Converts character encodings (UTF-8/16/32, ASCII, Latin-1, Latin-9, Windows-1252, CP437, EBCDIC 037 / 1047) with BOM handling, and detects and converts line endings (CRLF / LF / CR). Invalid bytes are listed with their offsets. |
 | **Hex editor** | Overwrite and insert modes, undo/redo, range selection, copy as hex / C / Java / Python / Base64 / hexdump, checksums and hashes (CRC, Adler-32, MD5, SHA), and a data inspector (integers, floats, BCD, dates, GUID). |
-| **Compare** | Side-by-side byte diff of two inputs, with changed, inserted and deleted bytes marked and next / previous difference. |
+| **Diff** | Binary diff (side-by-side hex) or text diff (side by side or unified, with changed words marked and a unified diff to copy). Both detect moved blocks. |
 | **APDU / Card** | Decodes commands, responses, traces, reader logs and frame captures, bit by bit. See [Card and payment decoders](#card-and-payment-decoders). |
 | **EMV crypto** | DES / TDES / AES, MACs and CMAC, KCVs, EMV key derivation, ARQC / ARPC, PIN blocks and CVV, for **test keys only**. Keys are never stored or sent. |
 | **TLV** | BER-TLV decoder with tag names, and an encoder that builds TLV from JSON. |
@@ -70,6 +71,7 @@ Across the app:
 | **APDU / Card**: bitmaps decoded bit by bit (TVR)<br>![TVR bitmap](docs/screenshots/apdu-bitmap.png) | **APDU / Card**: GlobalPlatform secure channel<br>![GlobalPlatform](docs/screenshots/apdu-globalplatform.png) |
 | **TLV**: named tag tree, JSON round trip<br>![TLV](docs/screenshots/tlv.png) | **JSON**: lossless format/minify with warnings<br>![JSON](docs/screenshots/json.png) |
 | **Structure**: Kaitai Struct file format parsing with byte highlighting<br>![Structure](docs/screenshots/structure-elf.png) | **Download**: inline or attachment<br>![Download](docs/screenshots/download.png) |
+| **Text**: encodings and line endings<br>![Text](docs/screenshots/text.png) | **Diff**: text diff with a moved block<br>![Diff](docs/screenshots/diff-text.png) |
 
 ## Conversions
 
@@ -93,12 +95,12 @@ More encodings in the Convert tab (choose them as the input format, or in the **
 
 | Encoding | Input (→ bytes) | Output (bytes →) | Notes |
 | --- | --- | --- | --- |
-| **Base32 / Base32hex** (RFC 4648 §6/§7) | ⇄ | ⇄ | Case-insensitive decode, padding optional; output padding is a checkbox |
-| **Base64url** (RFC 4648 §5) | ⇄ | ⇄ | Unpadded output by default; padded or unpadded input |
-| **Percent-encoding** (RFC 3986) | ⇄ | ⇄ | Everything except `A-Z a-z 0-9 - . _ ~` becomes `%XX`; optional form encoding (`+` is a space); a bad `%XX` is reported with its position |
-| **gzip / zlib / raw deflate** (RFC 1952 / 1950 / 1951) | → decompress (hex / Base64 input, or the loaded file) | → compress (`CompressionStream`, stored blocks as a fallback) | gzip FNAME / MTIME / OS and CRC32 + ISIZE checks, zlib Adler-32 check, concatenated members; output capped at 64 MiB (decompression bombs are refused) |
-| **CBOR** (RFC 8949) | → JSON view | JSON → CBOR | View: tags as `{"tag": n, "value": …}`, byte strings as `"h'…'"`, bignums and 64-bit integers exact, `undefined` / simple values labelled, indefinite lengths; encoding uses the shortest float that round-trips |
-| **MessagePack** | → JSON view | JSON → MessagePack | Ext types as `{"ext": type, "data": "hex"}`, timestamps (ext -1) decoded, bin as `"h'…'"`, int64 / uint64 exact |
+| **Base32 / Base32hex** (RFC 4648 §6/§7) | ⇄ | ⇄ | Case-insensitive, padding optional |
+| **Base64url** (RFC 4648 §5) | ⇄ | ⇄ | Unpadded output by default |
+| **Percent-encoding** (RFC 3986) | ⇄ | ⇄ | Everything except `A-Z a-z 0-9 - . _ ~` becomes `%XX`; optional form encoding (`+` is a space) |
+| **gzip / zlib / raw deflate** (RFC 1952 / 1950 / 1951) | → decompress | → compress | Header fields and checksums checked, concatenated members; output capped at 64 MiB |
+| **CBOR** (RFC 8949) | → JSON view | JSON → CBOR | Tags as `{"tag": n, "value": …}`, byte strings as `"h'…'"`, bignums and 64-bit integers exact, indefinite lengths |
+| **MessagePack** | → JSON view | JSON → MessagePack | Ext types as `{"ext": type, "data": "hex"}`, timestamps decoded, int64 / uint64 exact |
 
 Input formats are detected automatically, or you can choose one by hand. When short input is ambiguous (for example `cafe` could be hex or text), the candidates are shown as buttons with confidences so you can pick one. Hex input may contain spaces, `:`, `,`, `-`, newlines and `0x` prefixes.
 
@@ -280,7 +282,7 @@ The `Dockerfile` has two stages: it runs the test suite on `node:22-alpine`, the
 
 `.github/workflows/docker.yml` runs on every push and pull request:
 
-1. **Tests:** unit tests, plus browser tests ([Playwright](https://playwright.dev/) with [axe-core](https://github.com/dequelabs/axe-core)) that open every tab and fail on any console error, CSP violation, request to another origin or serious accessibility issue.
+1. **Tests:** unit tests, plus browser tests ([Playwright](https://playwright.dev/) with [axe-core](https://github.com/dequelabs/axe-core)) that open every tab and fail on any console error, CSP violation, outside request or serious accessibility issue.
 2. **Scan:** [Trivy](https://trivy.dev/) scans the image; the build fails on fixable critical or high vulnerabilities. Results go to *Security → Code scanning*.
 3. **Publish:** a multi-arch image is pushed to `ghcr.io/jaloonz/dataformatconverter` and [`docker.io/jaloonz/dataformatconverter`](https://hub.docker.com/r/jaloonz/dataformatconverter) (the Docker Hub push uses the `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` secrets and is skipped without them). Pull requests build but don't push.
 
@@ -327,7 +329,9 @@ public/lib/dec-gp.js       GlobalPlatform commands and data objects
 public/lib/dec-14443.js    ISO 14443-3/-4 frames and CRCs
 public/lib/dec-8583.js     ISO 8583 messages (MTI, bitmaps, data elements, DE 55 EMV data)
 public/lib/dec-asn1.js     ASN.1 BER/DER parser, PEM, X.509 / PKCS describer (ASN.1 tab: public/asn1.js)
-public/lib/diff.js         Byte diff (Myers O(ND) with limits, positional mode) (Compare tab: public/diff.js)
+public/lib/diff.js         Byte diff (Myers O(ND) with limits, positional mode, moved blocks) (Diff tab: public/diff.js)
+public/lib/textdiff.js     Line diff, changed words, moved blocks, unified diff
+public/lib/textenc.js      Character encodings and line endings (Text tab: public/text.js)
 public/history.js          Optional recent inputs history (localStorage, off by default)
 docs/DECODER-CONTRACT.md   How decoder modules plug into the core
 public/style.css     Styles (light and dark)

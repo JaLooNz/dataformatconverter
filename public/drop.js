@@ -27,9 +27,9 @@
 
   const TAB_TITLES = {
     hexeditor: 'Hex editor', structure: 'Structure', tlv: 'TLV', apdu: 'APDU / Card', asn1: 'ASN.1', json: 'JSON', convert: 'Convert',
-    compareA: 'Compare A', compareB: 'Compare B',
+    compareA: 'Compare A', compareB: 'Compare B', text: 'Text',
   };
-  const CHOOSER_ORDER = ['hexeditor', 'structure', 'tlv', 'apdu', 'asn1', 'json', 'convert', 'compareA', 'compareB'];
+  const CHOOSER_ORDER = ['hexeditor', 'structure', 'tlv', 'apdu', 'asn1', 'json', 'convert', 'compareA', 'compareB', 'text'];
 
   // Same rule as app.js looksLikeTrace (used when app.js does not expose it).
   const TRACE_LINE_RE = /^(>|<|-?>|<-?|c-?apdu|r-?apdu|tx|rx|cmd|rsp|command|response)/i;
@@ -246,6 +246,7 @@
     function tabAvailable(tab) {
       if (tab === 'asn1') return !!asn1Env();
       if (tab === 'compareA' || tab === 'compareB') return !!(win.AppPanels && win.AppPanels.compare);
+      if (tab === 'text') return !!(win.AppPanels && win.AppPanels.text);
       return !!doc.querySelector('.tab[data-tab="' + tab + '"]');
     }
     // Why a tab cannot show this file ('' when it can).

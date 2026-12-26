@@ -185,3 +185,221 @@ test.describe('Compare tab', () => {
     expect(overflow).toBeLessThanOrEqual(0);
   });
 });
+
+const TA = 'one\ntwo\nthree\nfunction foo() {\n  return 1;\n}\nfour\nfive\nsix\nseven\n';
+const TB = 'one\ntwo 2\nthree\nfour\nfive\nsix\nfunction foo() {\n  return 1;\n}\nseven\neight';
+
+async function textDiff(page, a, b) {
+  await openTab(page, 'compare');
+  await page.check('#cmpAsText');
+  await page.fill('#cmpInA', a);
+  await page.fill('#cmpInB', b);
+  await page.click('#cmpCompare');
+  await expect(page.locator('#cmpTextView')).toBeVisible();
+}
+
+test.describe('Diff tab: text mode and moved blocks', () => {
+  test('the tab is labelled Diff and offers Binary / Text', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.locator('#tabbtn-compare')).toHaveText('Diff');
+    await openTab(page, 'compare');
+    await expect(page.locator('#cmpAsBinary')).toBeChecked();
+    await expect(page.getByRole('group', { name: 'Diff as' })).toBeVisible();
+    await expect(page.locator('#cmpTextOpts')).toBeHidden();
+    await page.getByLabel('Text (lines)').check();
+    await expect(page.locator('#cmpTextOpts')).toBeVisible();
+    await expect(page.locator('#cmpFmtA')).toBeDisabled();
+    await expect(page.locator('#cmpModeWrap')).toBeHidden();
+    await expect(page.locator('#cmpInA')).toHaveAttribute('aria-label', 'Text A');
+  });
+
+  test('side-by-side text diff: changed words, added lines, moved block with jump, n / p', async ({ page }) => {
+    await page.goto('/');
+    await textDiff(page, TA, TB);
+    await expect(page.locator('#cmpSummary')).toContainText('A: 10 lines, B: 11 lines — 4 differences: 1 added, 0 removed, 1 changed, 3 moved (in 1 block)');
+    const out = page.locator('#cmpTextOut');
+    await expect(out.locator('tbody tr')).toHaveCount(14);
+    await expect(out.locator('.td-hl-ins')).toHaveText([' 2']);
+    await expect(out.locator('td.td-ins')).toHaveText(['eight']);
+    // moved lines: marker, dashed edge (not colour alone), labelled buttons at both ends
+    await expect(out.locator('td.td-mov')).toHaveCount(6);
+    const style = await out.locator('td.td-mov').first().evaluate((e) => getComputedStyle(e).borderLeftStyle);
+    expect(style).toBe('dashed');
+    await expect(out.locator('.td-sign', { hasText: '⇅' })).toHaveCount(6);
+    await expect(out.locator('.td-jump')).toHaveText(['⇅ moved to B lines 7–9', '⇅ moved from A lines 4–6']);
+    await out.locator('.td-jump').first().click();
+    await expect(page.locator('#cmpTextCur')).toHaveText('Difference 3 of 4: 3 lines moved from A lines 4–6 to B lines 7–9 (new position)');
+    await expect(page.locator('.td-jump').nth(1)).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#cmpTextCur')).toContainText('Difference 2 of 4');
+    await expect(page.locator('.td-jump').first()).toBeFocused();
+    // n / p keys and the buttons
+    await out.focus();
+    await page.keyboard.press('n');
+    await expect(page.locator('#cmpTextCur')).toContainText('Difference 3 of 4');
+    await page.keyboard.press('p');
+    await page.keyboard.press('p');
+    await expect(page.locator('#cmpTextCur')).toHaveText('Difference 1 of 4: 1 line changed: A line 2, B line 2');
+    await expect(page.locator('#cmpPrev')).toBeDisabled();
+    await expect(out.locator('tr.td-cur')).toHaveCount(1);
+    await page.click('#cmpNext');
+    await page.click('#cmpNext');
+    await page.click('#cmpNext');
+    await expect(page.locator('#cmpTextCur')).toHaveText('Difference 4 of 4: 1 line added: B line 11');
+    await expect(page.locator('#cmpNext')).toBeDisabled();
+  });
+
+  test('unified view, unified diff text and Copy unified diff', async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.goto('/');
+    await textDiff(page, TA, TB);
+    await page.selectOption('#cmpTxtView', 'unified');
+    const out = page.locator('#cmpTextOut');
+    await expect(out.locator('table.td-unified')).toBeVisible();
+    // changed line pair as - then +, moved lines at both places
+    await expect(out.locator('tbody tr')).toHaveCount(15);
+    await expect(out.locator('tr.td-u-mov')).toHaveCount(6);
+    await page.locator('#cmpUnifiedBox > summary').click();
+    await expect(page.locator('#cmpUnified')).toHaveValue(/^--- A\n/);
+    const u = await page.locator('#cmpUnified').inputValue();
+    expect(u.split('\n').slice(0, 5)).toEqual(['--- A', '+++ B', '@@ -1,10 +1,11 @@', ' one', '-two']);
+    expect(u).toContain('+eight\n\\ No newline at end of file\n');
+    await page.click('#cmpCopyUnified');
+    await expect(page.locator('#cmpCopyStatus')).toHaveText('Copied the unified diff (19 lines).');
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(u);
+  });
+
+  test('ignore options: line endings (on by default), case, white space', async ({ page }) => {
+    await page.goto('/');
+    await openTab(page, 'compare');
+    await page.check('#cmpAsText');
+    // a file keeps its CRLF line endings (a text box would turn them into LF)
+    await page.setInputFiles('#cmpFileA', { name: 'crlf.txt', mimeType: 'text/plain', buffer: Buffer.from('Alpha\r\nbeta  \r\ngamma\r\n') });
+    await page.fill('#cmpInB', 'alpha\nbeta\ngamma\n');
+    await page.click('#cmpCompare');
+    await expect(page.locator('#cmpSummary')).toContainText('1 difference: 0 added, 0 removed, 2 changed');
+    await expect(page.locator('#cmpSummary')).toContainText('Line endings: A CRLF, B LF (ignored)');
+    await expect(page.locator('#cmpTextOut .td-hl-del')).toHaveText(['Alpha', '  ']);
+    await page.check('#cmpTxtCase');
+    await expect(page.locator('#cmpSummary')).toContainText('1 difference: 0 added, 0 removed, 1 changed');
+    await page.selectOption('#cmpTxtWs', 'trailing');
+    await expect(page.locator('#cmpSummary')).toContainText('no differences when ignoring trailing white space, case, line endings');
+    await page.uncheck('#cmpTxtEol');
+    await expect(page.locator('#cmpSummary')).toContainText('3 changed');
+    await expect(page.locator('#cmpSummary')).toContainText('(compared)');
+    await expect(page.locator('#cmpTextOut .td-eol')).toHaveText(['CRLF', 'LF', 'CRLF', 'LF', 'CRLF', 'LF']);
+    // typing replaces the loaded text
+    await page.fill('#cmpInA', 'alpha\nbeta\ngamma\n');
+    await page.click('#cmpCompare');
+    await expect(page.locator('#cmpSummary')).toHaveText('A and B are identical (3 lines).');
+  });
+
+  test('switching modes converts typed bytes and decodes loaded files (UTF-16, invalid UTF-8)', async ({ page }) => {
+    await page.goto('/');
+    await openTab(page, 'compare');
+    await page.fill('#cmpInA', '68 65 6C 6C 6F 0A');
+    await page.fill('#cmpInB', '68 65 6C 70 0A');
+    await page.click('#cmpCompare');
+    await expect(page.locator('#cmpSummary')).toContainText('A: 6 bytes, B: 5 bytes');
+    await page.check('#cmpAsText');
+    await expect(page.locator('#cmpInA')).toHaveValue('hello\n');
+    await expect(page.locator('#cmpInB')).toHaveValue('help\n');
+    await expect(page.locator('#cmpSummary')).toContainText('1 changed');
+    await page.check('#cmpAsBinary');
+    await expect(page.locator('#cmpInA')).toHaveValue('68 65 6C 6C 6F 0A');
+    await expect(page.locator('#cmpView')).toBeVisible();
+
+    await page.check('#cmpAsText');
+    await page.setInputFiles('#cmpFileA', { name: 'u16.txt', mimeType: 'text/plain', buffer: Buffer.from([0xff, 0xfe, 0x68, 0, 0x69, 0, 0x0a, 0]) });
+    await expect(page.locator('#cmpInA')).toHaveValue('hi\n');
+    await expect(page.locator('#cmpNoteA')).toContainText('u16.txt (8 bytes) as UTF-16LE text (with byte order mark)');
+    await page.setInputFiles('#cmpFileB', { name: 'bad.txt', mimeType: 'text/plain', buffer: Buffer.from([0x68, 0xc3, 0x28, 0x0a]) });
+    await expect(page.locator('#cmpNoteB')).toContainText('not valid UTF-8');
+    await expect(page.locator('#cmpSummary')).toContainText('1 changed');
+    await expect(page.locator('#cmpUnified')).toBeHidden();
+  });
+
+  test('binary moved blocks: hex panes, list, jump to the other end, summary', async ({ page }) => {
+    await page.goto('/');
+    await openTab(page, 'compare');
+    await page.evaluate(() => {
+      let s = 5;
+      const rnd = (n) => { const o = new Uint8Array(n); for (let i = 0; i < n; i++) { s = (s * 1103515245 + 12345) >>> 0; o[i] = s >>> 24; } return o; };
+      const x = rnd(300);
+      const blk = rnd(64);
+      const a = new Uint8Array(364);
+      a.set(x.subarray(0, 50)); a.set(blk, 50); a.set(x.subarray(50), 114);
+      const b = new Uint8Array(364);
+      b.set(x.subarray(0, 250)); b.set(blk, 250); b.set(x.subarray(250), 314);
+      window.AppPanels.compare.loadA(a, 'a.bin');
+      window.AppPanels.compare.loadB(b, 'b.bin');
+    });
+    await expect(page.locator('#cmpSummary')).toContainText('Moved: 64 bytes in 1 block (⇅).');
+    await expect(page.locator('#cmpPaneA .hv-hex .hv-b.df-mov').first()).toBeVisible();
+    const outline = await page.locator('#cmpPaneA .hv-hex .hv-b.df-mov').first().evaluate((e) => getComputedStyle(e).outlineStyle);
+    expect(outline).toBe('dashed');
+    await expect(page.locator('#cmpPaneA .df-mark', { hasText: '⇅' }).first()).toBeVisible();
+    const toB = page.locator('#cmpList .cmp-go-move', { hasText: 'moved from A 0x32 to B 0xFA' });
+    await expect(toB).toHaveCount(2); // listed with the deletion and with the insertion
+    await toB.first().click();
+    await expect(page.locator('#cmpCur')).toContainText('64 bytes moved to B 0xFA from A 0x32');
+    await expect(page.locator('#cmpPaneB .hv-hex .hv-b.df-mov.df-cur').first()).toBeVisible();
+    await page.uncheck('#cmpBinMoves');
+    await expect(page.locator('#cmpSummary')).not.toContainText('Moved');
+    await expect(page.locator('#cmpPaneA .hv-hex .hv-b.df-mov')).toHaveCount(0);
+  });
+
+  test('large text inputs are capped at 20,000 rendered rows', async ({ page }) => {
+    await page.goto('/');
+    await openTab(page, 'compare');
+    await page.check('#cmpAsText');
+    await page.evaluate(() => {
+      const a = [];
+      for (let i = 0; i < 30000; i++) a.push('line ' + i);
+      const b = a.slice();
+      b[25000] = 'changed';
+      b[10] = 'early change';
+      const enc = new TextEncoder();
+      window.AppPanels.compare.loadA(enc.encode(a.join('\n')), 'a.txt');
+      window.AppPanels.compare.loadB(enc.encode(b.join('\n')), 'b.txt');
+    });
+    await expect(page.locator('#cmpSummary')).toContainText('A: 30,000 lines, B: 30,000 lines — 2 differences');
+    await expect(page.locator('#cmpTextNote')).toContainText('Showing the first 20,000 of 30,000 rows');
+    await page.click('#cmpNext');
+    await page.click('#cmpNext');
+    await expect(page.locator('#cmpTextCur')).toHaveText('Difference 2 of 2: 1 line changed: A line 25,001, B line 25,001 (beyond the rows shown)');
+  });
+
+  for (const scheme of ['light', 'dark']) {
+    test('text view and binary moved blocks have no axe violations (' + scheme + ')', async ({ page }) => {
+      const { AxeBuilder } = require('@axe-core/playwright');
+      const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.goto('/');
+      await textDiff(page, TA, TB);
+      await page.click('#cmpNext');
+      await page.uncheck('#cmpTxtEol');
+      await page.fill('#cmpInB', TB.replace('three', 'Three'));
+      await page.click('#cmpCompare');
+      await page.click('#cmpNext');
+      await page.locator('#cmpUnifiedBox > summary').click();
+      const ids = (res) => res.violations.map((v) => v.id + ' ' + v.nodes.slice(0, 3).map((n) => n.target.join(' ')).join(', '));
+      expect(ids(await new AxeBuilder({ page }).include('#tab-compare').withTags(TAGS).analyze())).toEqual([]);
+      await page.selectOption('#cmpTxtView', 'unified');
+      await page.click('#cmpNext');
+      expect(ids(await new AxeBuilder({ page }).include('#tab-compare').withTags(TAGS).analyze())).toEqual([]);
+      await page.check('#cmpAsBinary');
+      await page.evaluate(() => {
+        const blk = new Uint8Array(32).map((_, i) => (i * 37 + 11) & 255);
+        const x = new Uint8Array(200).map((_, i) => (i * 101 + 7) & 255);
+        const a = new Uint8Array([...x.subarray(0, 20), ...blk, ...x.subarray(20)]);
+        const b = new Uint8Array([...x.subarray(0, 150), ...blk, ...x.subarray(150)]);
+        window.AppPanels.compare.loadA(a, 'a.bin');
+        window.AppPanels.compare.loadB(b, 'b.bin');
+      });
+      await expect(page.locator('#cmpSummary')).toContainText('Moved:');
+      await page.locator('#cmpList .cmp-go-move').first().click();
+      expect(ids(await new AxeBuilder({ page }).include('#tab-compare').withTags(TAGS).analyze())).toEqual([]);
+    });
+  }
+});

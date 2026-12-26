@@ -85,7 +85,7 @@ test('single replace in the middle', () => {
   check(a, b, r);
   assert.deepEqual(kinds(r), ['equal', 'replace', 'equal']);
   assert.deepEqual(nonEq(r)[0], { kind: 'replace', aStart: 2, aLen: 1, bStart: 2, bLen: 1 });
-  assert.deepEqual(r.stats, { equal: 4, changed: 1, inserted: 0, deleted: 0, differences: 1, firstDiff: { a: 2, b: 2 } });
+  assert.deepEqual(r.stats, { equal: 4, changed: 1, inserted: 0, deleted: 0, differences: 1, firstDiff: { a: 2, b: 2 }, moved: 0, movedBlocks: 0 });
   assert.equal(r.editDistance, 2);
 });
 
@@ -266,4 +266,79 @@ test('maxD option forces the fallback', () => {
 test('accepts arrays and ArrayBuffers', () => {
   const r = ByteDiff.diff([1, 2, 3], new Uint8Array([1, 3]).buffer);
   assert.deepEqual(nonEq(r), [{ kind: 'delete', aStart: 1, aLen: 1, bStart: 1, bLen: 0 }]);
+});
+
+// ---------- moved blocks ----------
+test('a block moved to another place is reported as a move, ops unchanged and apply still works', () => {
+  const r0 = rng(7);
+  const blk = randomBytes(64, r0);
+  const x = randomBytes(300, r0);
+  const a = u8([...x.subarray(0, 50)], [...blk], [...x.subarray(50)]);
+  const b = u8([...x.subarray(0, 250)], [...blk], [...x.subarray(250)]);
+  const r = ByteDiff.diff(a, b);
+  check(a, b, r);
+  assert.equal(r.moves.length, 1);
+  assert.deepEqual(r.moves[0], { aStart: 50, bStart: 250, len: 64 });
+  assert.equal(r.stats.moved, 64);
+  assert.equal(r.stats.movedBlocks, 1);
+  for (const o of r.ops) assert.deepEqual(Object.keys(o), ['kind', 'aStart', 'aLen', 'bStart', 'bLen']);
+  // the moved bytes really are deleted in A and inserted in B
+  const delA = r.ops.find((o) => o.kind !== 'equal' && o.aStart <= 50 && o.aStart + o.aLen >= 114);
+  const insB = r.ops.find((o) => o.kind !== 'equal' && o.bStart <= 250 && o.bStart + o.bLen >= 314);
+  assert.ok(delA && insB);
+  assert.equal(ByteDiff.diff(a, b, { moves: false }).moves.length, 0);
+});
+
+test('moves: minimum length, each byte used once, swapped blocks', () => {
+  const r0 = rng(11);
+  const p = randomBytes(40, r0);
+  const q = randomBytes(40, r0);
+  const mid = randomBytes(200, r0);
+  // two blocks swap places around a long common middle
+  const a = u8([...p], [...mid], [...q]);
+  const b = u8([...q], [...mid], [...p]);
+  const r = ByteDiff.diff(a, b);
+  check(a, b, r);
+  assert.equal(r.moves.length, 2);
+  assert.deepEqual(r.moves.map((m) => [m.aStart, m.bStart, m.len]), [[0, 240, 40], [240, 0, 40]]);
+  // 6 common bytes are below the default minimum (8), found with minMove 4... 6
+  const s = randomBytes(6, r0);
+  const c = u8([...s], [...mid]);
+  const d = u8([...mid], [...s]);
+  assert.equal(ByteDiff.diff(c, d).moves.length, 0);
+  assert.equal(ByteDiff.diff(c, d, { minMove: 6 }).moves.length, 1);
+  // a block copied twice into B is matched once
+  const e = u8([...p], [...mid]);
+  const f = u8([...mid], [...p], [...p]);
+  const rf = ByteDiff.diff(e, f);
+  assert.equal(rf.moves.length, 1);
+  assert.equal(rf.stats.moved, 40);
+});
+
+test('move search stays bounded on large repetitive and random changes', (t) => {
+  const zeros = new Uint8Array(1 << 20);
+  const z2 = zeros.slice();
+  for (let i = 0; i < 20; i++) z2[i * 40000] = 1;
+  let t0 = Date.now();
+  let r = ByteDiff.diff(zeros, z2);
+  assert.ok(Date.now() - t0 < 3000);
+  const rr = rng(3);
+  const a = randomBytes(600000, rr);
+  const b = randomBytes(600000, rr);
+  t0 = Date.now();
+  r = ByteDiff.diff(a, b);
+  const ms = Date.now() - t0;
+  t.diagnostic('random 600 KB: ' + ms + ' ms, ' + r.moves.length + ' moves');
+  assert.ok(ms < 8000);
+  assert.ok(r.moves.every((m) => m.len >= ByteDiff.MIN_MOVE));
+});
+
+test('diffSequence and pickMoves work on other sequences', () => {
+  const r = ByteDiff.diffSequence(Int32Array.from([1, 2, 3, 4]), Int32Array.from([1, 3, 4, 5]));
+  assert.deepEqual(r.ops.map((o) => o.kind), ['equal', 'delete', 'equal', 'insert']);
+  assert.equal(r.fallback, false);
+  assert.equal(ByteDiff.diffSequence('kitten', 'sitting').editDistance, 5);
+  const m = ByteDiff.pickMoves([{ a: 0, b: 0, len: 5 }, { a: 2, b: 10, len: 6 }], 20, 20, (a, b, len) => len >= 2);
+  // the longer one wins; the shorter is cut to its unused part (A 0..2)
+  assert.deepEqual(m, [{ aStart: 0, bStart: 0, len: 2 }, { aStart: 2, bStart: 10, len: 6 }]);
 });

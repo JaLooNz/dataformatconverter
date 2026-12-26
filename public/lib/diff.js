@@ -10,7 +10,14 @@
  *   r.ops:   [{ kind: 'equal' | 'replace' | 'insert' | 'delete', aStart, aLen, bStart, bLen }]
  *            in order; together they cover all of A and all of B. 'replace' has aLen === bLen;
  *            'insert' has aLen 0, 'delete' has bLen 0.
- *   r.stats: { equal, changed, inserted, deleted, differences, firstDiff: { a, b } | null }
+ *   r.stats: { equal, changed, inserted, deleted, differences, firstDiff: { a, b } | null,
+ *              moved, movedBlocks }
+ *   r.moves: [{ aStart, bStart, len }] sorted by aStart: runs of at least MIN_MOVE (option
+ *            minMove) bytes deleted from A (delete / replace ops) that appear unchanged among the
+ *            bytes inserted in B (insert / replace ops), so the block was moved, not rewritten. A move
+ *            may span up to 8 bytes that the alignment happened to match as equal inside it.
+ *            Each byte is in at most one move; the ops are not changed. Option moves: false
+ *            skips the search; r.movesSkipped is true when the changed data was too large to search.
  *   r.mode:  the mode used; r.fallback: why an aligned compare fell back to positional ('' if not);
  *   r.identical, r.aLength, r.bLength, r.editDistance (aligned mode, inserted + deleted bytes
  *   of the edit script, where a replace counts once on each side).
@@ -19,6 +26,10 @@
  * algorithm on the rest, keeping only the band of each V array (O(D²) integers in total).
  * When D exceeds maxD or the work exceeds maxWork it gives up and compares positionally,
  * so time and memory stay bounded for large, very different inputs. No O(N·M) tables.
+ *
+ * diffSequence(a, b, { maxD, maxWork }) runs the same aligned diff on any indexable sequence
+ * (Int32Array of interned line ids, strings, ...) and is used by lib/textdiff.js; pickMoves is
+ * the greedy longest-first move matcher shared with it.
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
@@ -162,31 +173,192 @@
     return s;
   }
 
+  // Aligned diff of two indexable sequences (Uint8Array, Int32Array of interned ids, strings...):
+  // common prefix / suffix trimmed, Myers on the rest. Returns { ops, editDistance } or, past the
+  // limits, positional ops with fallback: true.
+  function diffSequence(a, b, options) {
+    const opts = options || {};
+    const maxD = opts.maxD > 0 ? opts.maxD | 0 : DEFAULT_MAX_D;
+    const maxWork = opts.maxWork > 0 ? opts.maxWork : DEFAULT_MAX_WORK;
+    const n = Math.min(a.length, b.length);
+    let p = 0;
+    while (p < n && a[p] === b[p]) p++;
+    let s = 0;
+    while (s < n - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++;
+    const mid = myers(a, p, a.length - s, b, p, b.length - s, maxD, maxWork);
+    if (!mid) return { ops: positionalOps(a, b), editDistance: null, fallback: true };
+    const ops = [];
+    push(ops, 'equal', 0, p, 0, p);
+    for (const o of mid.ops) push(ops, o.kind, o.aStart, o.aLen, o.bStart, o.bLen);
+    push(ops, 'equal', a.length - s, s, b.length - s, s);
+    return { ops, editDistance: mid.d, fallback: false };
+  }
+
+  // ---------- moved blocks ----------
+  // Greedy, longest first: cands [{ a, b, len }] (runs of equal items, A side deleted, B side
+  // inserted). A candidate that overlaps an accepted move is cut into its unused pieces, which go
+  // back into the queue. accept(a, b, len) decides whether a run is worth reporting. Each item
+  // of A and of B ends up in at most one move. Returns moves sorted by aStart.
+  function pickMoves(cands, nA, nB, accept) {
+    const heap = cands.slice();
+    const less = (x, y) => x.len < y.len || (x.len === y.len && x.a > y.a);
+    const up = (i) => {
+      while (i > 0) {
+        const pa = (i - 1) >> 1;
+        if (!less(heap[pa], heap[i])) break;
+        const t = heap[pa]; heap[pa] = heap[i]; heap[i] = t; i = pa;
+      }
+    };
+    const down = (i) => {
+      for (;;) {
+        const l = 2 * i + 1;
+        const r = l + 1;
+        let m = i;
+        if (l < heap.length && less(heap[m], heap[l])) m = l;
+        if (r < heap.length && less(heap[m], heap[r])) m = r;
+        if (m === i) return;
+        const t = heap[m]; heap[m] = heap[i]; heap[i] = t; i = m;
+      }
+    };
+    for (let i = (heap.length >> 1) - 1; i >= 0; i--) down(i);
+    const usedA = new Uint8Array(nA);
+    const usedB = new Uint8Array(nB);
+    const moves = [];
+    while (heap.length) {
+      const c = heap[0];
+      const last = heap.pop();
+      if (heap.length) { heap[0] = last; down(0); }
+      let free = true;
+      for (let k = 0; k < c.len; k++) if (usedA[c.a + k] || usedB[c.b + k]) { free = false; break; }
+      if (free) {
+        if (!accept(c.a, c.b, c.len)) continue;
+        usedA.fill(1, c.a, c.a + c.len);
+        usedB.fill(1, c.b, c.b + c.len);
+        moves.push({ aStart: c.a, bStart: c.b, len: c.len });
+        continue;
+      }
+      let k = 0;
+      while (k < c.len) {
+        while (k < c.len && (usedA[c.a + k] || usedB[c.b + k])) k++;
+        const k0 = k;
+        while (k < c.len && !usedA[c.a + k] && !usedB[c.b + k]) k++;
+        if (k > k0) { heap.push({ a: c.a + k0, b: c.b + k0, len: k - k0 }); up(heap.length - 1); }
+      }
+    }
+    moves.sort((x, y) => x.aStart - y.aStart);
+    return moves;
+  }
+
+  // Maximal runs of the non-equal ops on one side: [[start, end), ...]. Runs separated by at most
+  // gap equal items are joined (Myers often aligns a few coincidentally equal bytes inside a block
+  // that really moved, which would otherwise cut it into pieces shorter than the minimum).
+  function changedRanges(ops, side, gap) {
+    const g = gap > 0 ? gap : 0;
+    const out = [];
+    for (const o of ops) {
+      if (o.kind === 'equal') continue;
+      const st = side === 'a' ? o.aStart : o.bStart;
+      const len = side === 'a' ? o.aLen : o.bLen;
+      if (!len) continue;
+      const last = out[out.length - 1];
+      if (last && st - last[1] <= g) last[1] = st + len;
+      else out.push([st, st + len]);
+    }
+    return out;
+  }
+
+  const MIN_MOVE = 8;
+  const MOVE_GAP = 8; // equal bytes inside a changed region that a move may span
+  const MOVE_MAX_INDEX = 8 << 20; // inserted bytes indexed at most
+  const MOVE_MAX_SCAN = 16 << 20; // deleted bytes scanned at most
+  const MOVE_MAX_WORK = 40000000;
+  const MOVE_MAX_LIST = 32; // 4-byte keys seen more often than this in B are not used as anchors
+
+  // Byte runs deleted from A (delete / replace ops) that reappear as inserted bytes in B
+  // (insert / replace ops), at least minMove bytes long. B is indexed by 4-byte keys at every
+  // 4th offset of each inserted range, so any common run of 7 or more bytes is found; each hit
+  // is extended both ways and marked per diagonal so a run is reported once.
+  // Returns { moves: [{ aStart, bStart, len }], skipped }.
+  function findMoves(aIn, bIn, ops, options) {
+    const opts = options || {};
+    const a = asBytes(aIn);
+    const b = asBytes(bIn);
+    const minLen = Math.max(4, opts.minMove > 0 ? opts.minMove | 0 : MIN_MOVE);
+    const del = changedRanges(ops, 'a', MOVE_GAP).filter((r) => r[1] - r[0] >= minLen);
+    const ins = changedRanges(ops, 'b', MOVE_GAP).filter((r) => r[1] - r[0] >= minLen);
+    if (!del.length || !ins.length) return { moves: [], skipped: false };
+    let insBytes = 0;
+    let delBytes = 0;
+    for (const r of ins) insBytes += r[1] - r[0];
+    for (const r of del) delBytes += r[1] - r[0];
+    if (insBytes > MOVE_MAX_INDEX || delBytes > MOVE_MAX_SCAN) return { moves: [], skipped: true };
+    const key = (u, i) => ((u[i] << 24) | (u[i + 1] << 16) | (u[i + 2] << 8) | u[i + 3]) >>> 0;
+    const index = new Map();
+    for (let ri = 0; ri < ins.length; ri++) {
+      const [s, e] = ins[ri];
+      for (let j = s; j + 4 <= e; j += 4) {
+        const k = key(b, j);
+        let l = index.get(k);
+        if (l === undefined) { l = []; index.set(k, l); }
+        if (l === null) continue;
+        if (l.length >= MOVE_MAX_LIST) { index.set(k, null); continue; }
+        l.push(j);
+      }
+    }
+    const rangeOf = (j) => {
+      let lo = 0;
+      let hi = ins.length - 1;
+      while (lo < hi) {
+        const m = (lo + hi + 1) >> 1;
+        if (ins[m][0] <= j) lo = m; else hi = m - 1;
+      }
+      return ins[lo];
+    };
+    const lastEnd = new Map(); // diagonal (i - j) -> end in A of the last run found on it
+    const cands = [];
+    let work = 0;
+    let skipped = false;
+    scan:
+    for (const [as, ae] of del) {
+      for (let i = as; i + 4 <= ae; i++) {
+        const l = index.get(key(a, i));
+        if (!l) continue;
+        for (const j of l) {
+          const dg = i - j;
+          const le = lastEnd.get(dg);
+          if (le !== undefined && le > i) continue;
+          const [bs, be] = rangeOf(j);
+          let s = 0;
+          while (i - s > as && j - s > bs && a[i - s - 1] === b[j - s - 1]) s++;
+          let e = 0;
+          while (i + e < ae && j + e < be && a[i + e] === b[j + e]) e++;
+          lastEnd.set(dg, i + e);
+          work += s + e + 1;
+          if (s + e >= minLen) cands.push({ a: i - s, b: j - s, len: s + e });
+          if (work > MOVE_MAX_WORK) { skipped = true; break scan; }
+        }
+      }
+    }
+    const moves = pickMoves(cands, a.length, b.length, (x, y, len) => len >= minLen);
+    return { moves, skipped };
+  }
+
   function diff(aIn, bIn, options) {
     const opts = options || {};
     const a = asBytes(aIn);
     const b = asBytes(bIn);
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const maxD = opts.maxD > 0 ? opts.maxD | 0 : DEFAULT_MAX_D;
-    const maxWork = opts.maxWork > 0 ? opts.maxWork : DEFAULT_MAX_WORK;
     let mode = opts.mode === 'positional' ? 'positional' : 'aligned';
     let fallback = '';
     let ops = null;
     let editDistance = null;
 
     if (mode === 'aligned') {
-      const n = Math.min(a.length, b.length);
-      let p = 0;
-      while (p < n && a[p] === b[p]) p++;
-      let s = 0;
-      while (s < n - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++;
-      const mid = myers(a, p, a.length - s, b, p, b.length - s, maxD, maxWork);
-      if (mid) {
-        ops = [];
-        push(ops, 'equal', 0, p, 0, p);
-        for (const o of mid.ops) push(ops, o.kind, o.aStart, o.aLen, o.bStart, o.bLen);
-        push(ops, 'equal', a.length - s, s, b.length - s, s);
-        editDistance = mid.d;
+      const r = diffSequence(a, b, opts);
+      if (!r.fallback) {
+        ops = r.ops;
+        editDistance = r.editDistance;
       } else {
         mode = 'positional';
         fallback = 'The inputs differ too much to align within the limit (' + maxD +
@@ -195,9 +367,19 @@
     }
     if (!ops) ops = positionalOps(a, b);
     const st = stats(ops);
+    let moves = [];
+    let movesSkipped = false;
+    if (opts.moves !== false && st.differences) {
+      const m = findMoves(a, b, ops, opts);
+      moves = m.moves;
+      movesSkipped = m.skipped;
+    }
+    st.moved = 0;
+    for (const m of moves) st.moved += m.len;
+    st.movedBlocks = moves.length;
     const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
     return {
-      ops, stats: st, mode, fallback, editDistance,
+      ops, stats: st, mode, fallback, editDistance, moves, movesSkipped,
       identical: st.differences === 0,
       aLength: a.length, bLength: b.length,
       timeMs: t1 - t0,
@@ -229,5 +411,5 @@
     return out;
   }
 
-  return { diff, apply, DEFAULT_MAX_D, DEFAULT_MAX_WORK };
+  return { diff, apply, diffSequence, findMoves, pickMoves, MIN_MOVE, DEFAULT_MAX_D, DEFAULT_MAX_WORK };
 });

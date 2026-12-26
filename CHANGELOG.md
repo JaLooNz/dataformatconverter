@@ -10,7 +10,8 @@ First versioned release. Everything runs in the browser; the server only serves 
 - Convert between text, hex, binary, Base64, Base64url, Base32, Base32hex and percent-encoding, with format auto-detection.
 - gzip, zlib and raw deflate decode (with header and checksum details) and encode; CBOR and MessagePack to and from JSON.
 - Hex editor with insert and overwrite modes, undo, range selection, checksums, hashes and a data inspector.
-- Compare tab: side-by-side byte diff with changed, inserted and deleted bytes marked.
+- Diff tab (was Compare): binary diff with changed, inserted and deleted bytes marked, and a text diff (side by side or unified, changed words marked, ignore white space / case / line endings, copy as a unified diff). Both detect moved blocks.
+- Text tab: character encoding conversion (UTF-8, UTF-16 and UTF-32 LE/BE, US-ASCII, ISO-8859-1, ISO-8859-15, Windows-1252, CP437, EBCDIC IBM037 and IBM1047) with BOM detection and handling, invalid byte offsets and unrepresentable characters reported; line ending detection and conversion (CRLF, LF, CR).
 - JSON formatter, minifier and validator that keeps numbers and duplicate keys exactly as written.
 - Download as `application/octet-stream` (or another safe type) inline or as an attachment, in the browser or through the server.
 - Drop or paste a file on any tab; it opens in the best-fitting tab.

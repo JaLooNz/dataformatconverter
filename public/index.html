@@ -24,8 +24,9 @@
     </div>
     <nav class="tabs" role="tablist" aria-label="Tools">
       <button class="tab active" data-tab="convert" role="tab" id="tabbtn-convert" aria-controls="tab-convert" aria-selected="true">Convert</button>
+      <button class="tab" data-tab="text" role="tab" id="tabbtn-text" aria-controls="tab-text" aria-selected="false" tabindex="-1">Text</button>
       <button class="tab" data-tab="hexeditor" role="tab" id="tabbtn-hexeditor" aria-controls="tab-hexeditor" aria-selected="false" tabindex="-1">Hex editor</button>
-      <button class="tab" data-tab="compare" role="tab" id="tabbtn-compare" aria-controls="tab-compare" aria-selected="false" tabindex="-1">Compare</button>
+      <button class="tab" data-tab="compare" role="tab" id="tabbtn-compare" aria-controls="tab-compare" aria-selected="false" tabindex="-1">Diff</button>
       <button class="tab" data-tab="apdu" role="tab" id="tabbtn-apdu" aria-controls="tab-apdu" aria-selected="false" tabindex="-1">APDU / Card</button>
       <button class="tab" data-tab="emvcrypto" role="tab" id="tabbtn-emvcrypto" aria-controls="tab-emvcrypto" aria-selected="false" tabindex="-1">EMV crypto</button>
       <button class="tab" data-tab="tlv" role="tab" id="tabbtn-tlv" aria-controls="tab-tlv" aria-selected="false" tabindex="-1">TLV</button>
@@ -145,6 +146,90 @@
       <p class="muted" id="byteCount" aria-live="polite"></p>
     </section>
 
+    <!-- Text: line endings and character encodings (text.js, lib/textenc.js) -->
+    <section id="tab-text" class="panel" role="tabpanel" aria-labelledby="tabbtn-text" tabindex="0">
+      <h2 class="visually-hidden">Text: line endings and encodings</h2>
+      <div class="row">
+        <label>Input is
+          <select id="txInFmt">
+            <option value="text">Text</option>
+            <option value="hex">Hex bytes</option>
+            <option value="base64">Base64 bytes</option>
+          </select>
+        </label>
+        <label class="file-btn">Load file<input type="file" id="txFile" class="visually-hidden"></label>
+        <button id="txBuf" type="button" title="Use the current buffer (Convert tab / hex editor bytes) as input">Use buffer</button>
+        <button id="txClear" type="button">Clear</button>
+      </div>
+      <textarea id="txIn" aria-label="Input text or bytes" aria-describedby="txInErr txInNote" spellcheck="false" placeholder="Type or paste text, or hex / Base64 bytes (choose Input is), or load a file"></textarea>
+      <p id="txInErr" class="field-error" role="alert"></p>
+      <p id="txInNote" class="muted note-box" hidden></p>
+      <div class="row tx-opts">
+        <label>Source encoding
+          <select id="txFrom"></select>
+        </label>
+        <label>Target encoding
+          <select id="txTo"></select>
+        </label>
+        <label>Line endings
+          <select id="txEol">
+            <option value="keep">Keep</option>
+            <option value="lf">LF (Unix, \n)</option>
+            <option value="crlf">CRLF (Windows, \r\n)</option>
+            <option value="cr">CR (classic Mac, \r)</option>
+          </select>
+        </label>
+        <label>Byte order mark
+          <select id="txBom">
+            <option value="keep">Keep as in the input</option>
+            <option value="add">Add (UTF encodings)</option>
+            <option value="remove">Remove</option>
+          </select>
+        </label>
+        <label>Characters the target cannot represent
+          <select id="txUnrep">
+            <option value="replace">Replace with ?</option>
+            <option value="error">Report an error</option>
+          </select>
+        </label>
+        <label class="opt-check"><input type="checkbox" id="txNel"> NEL (U+0085, EBCDIC NL) is a line break</label>
+        <button id="txConvert" type="button" class="primary">Convert</button>
+      </div>
+      <div id="txReport" class="tx-report" aria-live="polite">
+        <h3 id="txReportTitle">Input</h3>
+        <ul class="tx-facts" aria-labelledby="txReportTitle">
+          <li id="txDetected"></li>
+          <li id="txInEol"></li>
+        </ul>
+        <div id="txInvalidBox" hidden>
+          <p id="txInvalid" class="tx-warn"></p>
+          <ul id="txInvalidList" class="tx-list"></ul>
+        </div>
+      </div>
+      <p id="txOutErr" class="field-error" role="alert"></p>
+      <p id="txUnrepNote" class="tx-warn note-box" hidden></p>
+      <div class="outputs">
+        <div class="out">
+          <div class="out-head"><h3 id="txOutTextLabel">Output text</h3>
+            <button type="button" id="txCopyText" class="tx-copy" aria-label="Copy output text">Copy</button></div>
+          <textarea id="txOutText" aria-labelledby="txOutTextLabel" aria-describedby="txOutEol" readonly spellcheck="false"></textarea>
+          <p id="txOutEol" class="muted out-note"></p>
+        </div>
+        <div class="out">
+          <div class="out-head"><h3 id="txOutHexLabel">Output bytes (hex)</h3>
+            <button type="button" id="txCopyHex" class="tx-copy" aria-label="Copy output bytes as hex">Copy</button></div>
+          <textarea id="txOutHex" aria-labelledby="txOutHexLabel" aria-describedby="txOutInfo" readonly spellcheck="false"></textarea>
+          <p id="txOutInfo" class="muted out-note"></p>
+        </div>
+      </div>
+      <div class="row tx-save">
+        <button id="txUse" type="button" title="Replace the working buffer with the output bytes" disabled>Use as buffer</button>
+        <label>File name <input type="text" id="txDlName" value="converted.txt" spellcheck="false" autocomplete="off"></label>
+        <button id="txDownload" type="button" disabled>Download</button>
+      </div>
+      <p class="muted">Reports and converts line endings (CRLF, LF, lone CR) and character encodings. With <b>Auto-detect</b> the source encoding is taken from a byte order mark, else valid UTF-8, else a UTF-16 / UTF-32 pattern of zero bytes, else Windows-1252. Invalid input sequences are decoded as U+FFFD (�) and listed with their byte offsets. Typed text is used as it is (the source encoding applies to hex, Base64, file and buffer input); browsers store line breaks in text boxes as LF, so the output text box shows LF too, while the hex, Copy, Use as buffer and Download carry the converted line endings. Ctrl+Enter in the input converts. Everything runs locally in the browser.</p>
+    </section>
+
     <!-- Hex editor -->
     <section id="tab-hexeditor" class="panel" role="tabpanel" aria-labelledby="tabbtn-hexeditor" tabindex="0">
       <h2 class="visually-hidden">Hex editor</h2>
@@ -216,9 +301,14 @@
       </div>
     </section>
 
-    <!-- Compare: side-by-side byte diff (diff.js, lib/diff.js) -->
+    <!-- Diff (Compare): side-by-side byte diff and line-based text diff (diff.js, lib/diff.js, lib/textdiff.js) -->
     <section id="tab-compare" class="panel" role="tabpanel" aria-labelledby="tabbtn-compare" tabindex="0">
-      <h2 class="visually-hidden">Compare</h2>
+      <h2 class="visually-hidden">Diff</h2>
+      <fieldset class="cmp-as">
+        <legend>Diff as</legend>
+        <label><input type="radio" name="cmpAs" id="cmpAsBinary" value="binary" checked> Binary (bytes, hex view)</label>
+        <label><input type="radio" name="cmpAs" id="cmpAsText" value="text"> Text (lines)</label>
+      </fieldset>
       <div class="cmp-inputs">
         <div class="cmp-input" role="group" aria-labelledby="cmpTitleA">
           <h3 id="cmpTitleA">A (original)</h3>
@@ -264,19 +354,40 @@
       <div class="row">
         <button id="cmpCompare" type="button" class="primary">Compare</button>
         <button id="cmpSwap" type="button">Swap A and B</button>
-        <label>Mode
+        <label id="cmpModeWrap">Mode
           <select id="cmpMode">
             <option value="aligned">Aligned (finds insertions and deletions)</option>
             <option value="positional">Positional (same offsets)</option>
           </select>
         </label>
+        <label class="opt-check" id="cmpBinMovesWrap"><input type="checkbox" id="cmpBinMoves" checked> Detect moved blocks</label>
         <button id="cmpPrev" type="button" title="Previous difference (p)" disabled>Previous difference</button>
         <button id="cmpNext" type="button" title="Next difference (n)" disabled>Next difference</button>
+      </div>
+      <div class="row cmp-text-opts" id="cmpTextOpts" hidden>
+        <label>View
+          <select id="cmpTxtView">
+            <option value="split">Side by side</option>
+            <option value="unified">Unified</option>
+          </select>
+        </label>
+        <label>Ignore white space
+          <select id="cmpTxtWs">
+            <option value="none">None</option>
+            <option value="trailing">Trailing</option>
+            <option value="all">All</option>
+          </select>
+        </label>
+        <label class="opt-check"><input type="checkbox" id="cmpTxtCase"> Ignore case</label>
+        <label class="opt-check"><input type="checkbox" id="cmpTxtEol" checked> Ignore line endings (CRLF / LF)</label>
+        <label class="opt-check"><input type="checkbox" id="cmpTxtMoves" checked> Detect moved blocks</label>
+        <button id="cmpCopyUnified" type="button" disabled>Copy unified diff</button>
+        <span id="cmpCopyStatus" class="muted" role="status"></span>
       </div>
       <p id="cmpSummary" class="asn1-summary" aria-live="polite"></p>
       <p id="cmpFallback" class="muted note-box" hidden></p>
       <div id="cmpView" hidden>
-        <p class="cmp-legend muted"><span><span class="cmp-key df-rep">AB</span> changed (wavy underline)</span><span><span class="cmp-key df-ins">AB</span> inserted in B (boxed)</span><span><span class="cmp-key df-del">AB</span> deleted from A (struck through)</span><span><span class="cmp-key df-gap">··</span> gap</span><span><span class="cmp-key">•</span> row with a difference</span><span><span class="cmp-key">▶</span> current difference</span></p>
+        <p class="cmp-legend muted"><span><span class="cmp-key df-rep">AB</span> changed (wavy underline)</span><span><span class="cmp-key df-ins">AB</span> inserted in B (boxed)</span><span><span class="cmp-key df-del">AB</span> deleted from A (struck through)</span><span><span class="cmp-key df-mov">AB</span> moved block (dashed box; ⇅ in the margin)</span><span><span class="cmp-key df-gap">··</span> gap</span><span><span class="cmp-key">•</span> row with a difference</span><span><span class="cmp-key">▶</span> current difference</span></p>
         <div class="cmp-panes">
           <div class="cmp-pane"><h3>A</h3><div id="cmpPaneA" class="cmp-host"></div></div>
           <div class="cmp-pane"><h3>B</h3><div id="cmpPaneB" class="cmp-host"></div></div>
@@ -287,13 +398,23 @@
           <p id="cmpListNote" class="muted"></p>
           <div class="cmp-list-wrap" tabindex="0" role="region" aria-labelledby="cmpListTitle">
             <table class="he-table cmp-table" aria-labelledby="cmpListTitle">
-              <thead><tr><th scope="col">#</th><th scope="col">Kind</th><th scope="col">Offset A</th><th scope="col">Offset B</th><th scope="col">Length</th></tr></thead>
+              <thead><tr><th scope="col">#</th><th scope="col">Kind</th><th scope="col">Offset A</th><th scope="col">Offset B</th><th scope="col">Length</th><th scope="col">Moved</th></tr></thead>
               <tbody id="cmpList"></tbody>
             </table>
           </div>
         </div>
       </div>
-      <p class="muted">Compares two byte strings. <b>Aligned</b> mode finds the smallest set of inserted, deleted and changed bytes (Myers diff) and lines the two sides up, leaving gaps; very different inputs fall back to a positional compare, and the summary says so. <b>Positional</b> mode compares the bytes at the same offsets. Both panes scroll together. Next / Previous difference (or the n / p keys while this tab has focus, outside the text boxes) step through the differences; click a row in the list or a highlighted byte to jump to it. Ctrl+Enter in a text box compares. Everything runs locally in the browser.</p>
+      <div id="cmpTextView" hidden>
+        <p class="cmp-legend muted"><span><span class="cmp-key td-sign">−</span> removed from A</span><span><span class="cmp-key td-sign">+</span> added in B</span><span><span class="cmp-key td-sign">~</span> changed line; <span class="cmp-key td-hl-del">old</span> <span class="cmp-key td-hl-ins">new</span> parts are struck through / boxed</span><span><span class="cmp-key td-key-mov">⇅</span> moved block (dashed edge; the “moved to / from line” button jumps to the other end)</span><span><span class="cmp-key">▶</span> current difference</span></p>
+        <p id="cmpTextNote" class="muted note-box" hidden></p>
+        <div id="cmpTextOut" class="td-scroll" tabindex="0" role="region" aria-label="Text differences. n / p go to the next / previous difference."></div>
+        <p id="cmpTextCur" class="hex-status muted" aria-live="polite"></p>
+        <details id="cmpUnifiedBox" class="td-unified-box">
+          <summary>Unified diff</summary>
+          <textarea id="cmpUnified" readonly spellcheck="false" aria-label="Unified diff text"></textarea>
+        </details>
+      </div>
+      <p class="muted">Compares two byte strings. <b>Aligned</b> mode finds the smallest set of inserted, deleted and changed bytes (Myers diff) and lines the two sides up, leaving gaps; very different inputs fall back to a positional compare, and the summary says so. <b>Positional</b> mode compares the bytes at the same offsets. Both panes scroll together. Next / Previous difference (or the n / p keys while this tab has focus, outside the text boxes) step through the differences; click a row in the list or a highlighted byte to jump to it. Ctrl+Enter in a text box compares. <b>Diff as Text</b> compares the two inputs line by line (files and the buffer are decoded as UTF-8, or UTF-16 with a byte order mark): side by side or unified, with the changed words of each changed line marked, options to ignore white space, case and line endings, and a standard unified diff to copy. Blocks of lines (or, in binary mode, runs of at least 8 bytes) that were deleted in one place and inserted unchanged in another are shown as <b>moved</b> (⇅, dashed edge) and counted separately. Everything runs locally in the browser.</p>
     </section>
 
     <!-- APDU / card data -->
@@ -578,7 +699,10 @@ curl -X POST http://localhost:8080/api/download \
   <script src="lib/dec-asn1.js"></script>
   <script src="asn1.js"></script>
   <script src="lib/diff.js"></script>
+  <script src="lib/textdiff.js"></script>
   <script src="diff.js"></script>
+  <script src="lib/textenc.js"></script>
+  <script src="text.js"></script>
   <script src="lib/emv-crypto.js"></script>
   <script src="emv-crypto.js"></script>
   <script src="drop.js"></script>

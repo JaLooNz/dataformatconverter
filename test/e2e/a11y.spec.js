@@ -34,6 +34,9 @@ const FILL = {
     await page.click('#cmpCompare');
     await page.click('#cmpNext');
     await expect(page.locator('#cmpList tr[aria-current="true"]')).toHaveCount(1);
+    // the text view and binary moved blocks are scanned in compare.spec.js; here, wait until the
+    // shared status toast (from the Convert step) has faded out: half-transparent, it fails the contrast check
+    await expect.poll(() => page.locator('#status').evaluate((e) => getComputedStyle(e).opacity), { timeout: 8000 }).toBe('0');
   },
   async emvcrypto(page) {
     // Open every section and run its example, so outputs and intermediate values are scanned too.
@@ -42,6 +45,16 @@ const FILL = {
       await d.locator('button[id$="-example"]').click();
     }
     await expect(page.locator('#ec-cvv-out-cvv')).toHaveValue('561');
+  },
+  async text(page) {
+    // invalid input bytes, an unrepresentable character and a converted output
+    await page.selectOption('#txInFmt', 'hex');
+    await page.selectOption('#txFrom', 'utf-8');
+    await page.fill('#txIn', '41 E2 82 AC 0D 0A 42 C3 28');
+    await page.selectOption('#txTo', 'iso-8859-1');
+    await page.selectOption('#txEol', 'lf');
+    await expect(page.locator('#txInvalidList li')).toHaveCount(1);
+    await expect(page.locator('#txUnrepNote')).toBeVisible();
   },
   async json(page) { await page.fill('#jsonText', '{"a":1,}'); await page.click('#jsonFormat'); await expect(page.locator('#jsonError')).not.toBeEmpty(); },
 };
