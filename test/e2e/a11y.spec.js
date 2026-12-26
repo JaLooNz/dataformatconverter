@@ -79,6 +79,8 @@ for (const scheme of ['light', 'dark']) {
         await test.step(t.label, async () => {
           await openTab(page, t.id);
           if (FILL[t.id]) await FILL[t.id](page);
+          // The shared #status toast fades in and out; scanning it mid-fade reports a false contrast failure.
+          await expect.poll(() => page.locator('#status').evaluate((e) => getComputedStyle(e).opacity), { timeout: 8000 }).toMatch(/^[01]$/);
           const res = await new AxeBuilder({ page }).withTags(TAGS).analyze();
           const minor = res.violations.filter((v) => !BLOCKING.has(v.impact));
           if (minor.length) {

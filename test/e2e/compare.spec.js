@@ -349,25 +349,25 @@ test.describe('Diff tab: text mode and moved blocks', () => {
     await expect(page.locator('#cmpPaneA .hv-hex .hv-b.df-mov')).toHaveCount(0);
   });
 
-  test('large text inputs are capped at 20,000 rendered rows', async ({ page }) => {
+  test('large text inputs are capped at 5,000 rendered rows', async ({ page }) => {
     await page.goto('/');
     await openTab(page, 'compare');
     await page.check('#cmpAsText');
     await page.evaluate(() => {
       const a = [];
-      for (let i = 0; i < 30000; i++) a.push('line ' + i);
+      for (let i = 0; i < 8000; i++) a.push('line ' + i);
       const b = a.slice();
-      b[25000] = 'changed';
+      b[6000] = 'changed';
       b[10] = 'early change';
       const enc = new TextEncoder();
       window.AppPanels.compare.loadA(enc.encode(a.join('\n')), 'a.txt');
       window.AppPanels.compare.loadB(enc.encode(b.join('\n')), 'b.txt');
     });
-    await expect(page.locator('#cmpSummary')).toContainText('A: 30,000 lines, B: 30,000 lines — 2 differences');
-    await expect(page.locator('#cmpTextNote')).toContainText('Showing the first 20,000 of 30,000 rows');
+    await expect(page.locator('#cmpSummary')).toContainText('A: 8,000 lines, B: 8,000 lines — 2 differences');
+    await expect(page.locator('#cmpTextNote')).toContainText('Showing the first 5,000 of 8,000 rows');
     await page.click('#cmpNext');
     await page.click('#cmpNext');
-    await expect(page.locator('#cmpTextCur')).toHaveText('Difference 2 of 2: 1 line changed: A line 25,001, B line 25,001 (beyond the rows shown)');
+    await expect(page.locator('#cmpTextCur')).toHaveText('Difference 2 of 2: 1 line changed: A line 6,001, B line 6,001 (beyond the rows shown)');
   });
 
   for (const scheme of ['light', 'dark']) {

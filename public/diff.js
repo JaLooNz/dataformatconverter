@@ -35,7 +35,7 @@
   const KIND_CLS = { equal: '', replace: ' df-rep', insert: ' df-ins', delete: ' df-del' };
   const KIND_WORD = { replace: 'changed', insert: 'inserted in B', delete: 'deleted from A' };
   const TEXT_BOX_MAX = 1000000; // characters of decoded text kept in the text box
-  const TEXT_ROWS_MAX = 20000; // rows rendered in the text view
+  const TEXT_ROWS_MAX = 5000; // rows rendered in the text view
 
   const els = {
     compare: $('cmpCompare'), swap: $('cmpSwap'), mode: $('cmpMode'), prev: $('cmpPrev'), next: $('cmpNext'),
