@@ -448,7 +448,7 @@
       },
     };
     const CLICK = {
-      convertBtn: 'convert', heFromInput: 'heFromInput', cmpCompare: 'compare', apduDecodeBtn: 'apdu', apduFromInput: 'apdu',
+      convertBtn: 'convert', heFromInput: 'heFromInput', cmpCompare: 'compare', apduDecodeBtn: 'apdu', apduFromInput: 'apdu', apduExampleReload: 'apdu',
       tlvDecodeBtn: 'tlvDecode', tlvEncodeBtn: 'tlvEncode', jsonFormat: 'json', jsonMinify: 'json', jsonValidate: 'json',
       stParse: 'structure', asn1Decode: 'asn1',
     };

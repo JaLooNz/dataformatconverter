@@ -179,8 +179,10 @@ Use this tab to compare two pieces of data: bytes (binary) or lines of text.
 3. Leave **Mode** on **Aligned (finds insertions and deletions)**. Choose **Positional (same offsets)** to compare byte by byte at the same offsets.
 4. Keep **Detect moved blocks** ticked to find runs of 8 or more bytes that moved.
 5. Click **Compare**.
-6. Read the summary line. Changed bytes have a wavy underline, inserted bytes are boxed, deleted bytes are struck through and moved blocks have a dashed box with ⇅ in the margin.
-7. Click **Next difference** and **Previous difference** (or press **n** and **p**) to step through them. Click a row in **Differences** to jump to it. For a moved block, click the "moved from / to" button to jump to the other end.
+6. Read the summary line, for example "3 differences: 1 changed, 1 inserted, 0 deleted, 1 moved (8 bytes, ⇅)". The bytes of a moved block count only as moved, not also as deleted and inserted, and each moved block is one difference. Changed bytes have a wavy underline, inserted bytes are boxed, deleted bytes are struck through and moved blocks have a dashed box with ⇅ in the margin.
+7. Click **Next difference** and **Previous difference** (or press **n** and **p**) to step through the rows of the **Differences** list. Click a row to jump to it. A moved block has two rows, one where it was deleted from A and one where it was inserted in B. Click its "moved from / to" button to jump to the other end.
+
+Each pane shows its own offsets. Gaps keep the A and B rows lined up, so the A and B offsets on the same row can differ.
 
 Click **Swap A and B** to swap the two sides.
 
@@ -208,7 +210,7 @@ Use this tab to decode smart card traffic: single commands and responses, whole 
 3. Click **Decode** (or press Ctrl+Enter).
 4. Read the tree. Each field shows its name, its meaning, its bytes and the standard it comes from. Tick **show unset bits** to see every bit of a bitmap.
 
-Use **Example** to load a ready-made example. **Use Convert input** takes the text from the Convert tab.
+Use **Example** to load a ready-made example. The example's name stays in the box while it is loaded. When you change the input, the box goes back to **Choose...**. Click **Reload** to load the chosen example again. **Use Convert input** takes the text from the Convert tab.
 
 **How to decode a trace**
 
@@ -343,7 +345,7 @@ The line under the box shows exactly which bytes are used.
 
 1. Open **RSA key**. Choose a **Key size** and click **Generate key pair**, or paste a key. Click **Show key details** to see it, or **Export** to save it as PEM or DER.
 2. Open **RSA encrypt / decrypt** and click **Encrypt** or **Decrypt**.
-3. Open **RSA sign / verify** and click **Sign** or **Verify**.
+3. Open **RSA sign / verify** and click **Sign** or **Verify**. After **Verify**, the **Signature** output shows the signature that was checked, so you can copy it or use it as the buffer.
 
 **How to sign with ECC (ECDSA, EC-SDSA or SM2)**
 
@@ -351,7 +353,7 @@ The line under the box shows exactly which bytes are used.
 2. Open **ECDSA / EC-SDSA (EMV) / SM2 sign and verify**.
 3. Choose the **Scheme**: **ECDSA**, **EC-SDSA (Schnorr; EMV)** or **SM2 (SM3 hash)**. For EC-SDSA, choose the **EC-SDSA variant** (EMV or ISO/IEC 14888-3).
 4. Click **Sign**. The signature fills the **Signature** box.
-5. Click **Verify**. The result says **Valid: the signature is correct** or **Invalid**.
+5. Click **Verify**. The result says **Valid: the signature is correct** or **Invalid**. The **Signature** output shows the signature that was checked. For ECDSA and SM2, it is also shown as **raw r || s** and as **DER**, whichever form you pasted.
 
 Other ECC sections: **EC public key: compress / decompress**, **SM2 encrypt / decrypt** and **ECDH shared secret**.
 
@@ -363,7 +365,7 @@ Use this tab to decode and build BER-TLV data, such as EMV records and templates
 
 **How to decode TLV**
 
-1. Paste hex or Base64 into the **Decode** box, or choose an **Example**.
+1. Paste hex or Base64 into the **Decode** box, or choose an **Example**. As on the APDU / Card tab, the example stays selected until you change the input, and **Reload** loads it again.
 2. Leave **skip 00/FF padding** and **name and interpret tags** ticked to get EMV tag names and meanings.
 3. Click **Decode**.
 4. Read the tree, the Outline and the bytes pane below.
@@ -398,7 +400,7 @@ Use this tab to open, test, extract and create archives: ZIP, 7z, TAR, gzip and 
 **How to open an archive and extract files**
 
 1. Under **Open an archive**, click **Load file** (or **Use buffer**, or drop the file on the page).
-2. The list shows each entry with its size, ratio, date, method and check.
+2. The list shows each entry with its size, ratio, date, method and check. Entries in folders are indented, and long paths wrap after a `/`.
 3. Type in **Filter** to find entries by name.
 4. Click **Test all** to decompress every entry and check its CRC32.
 5. For one entry, click **Download**, **Hex editor** (opens it in the hex editor) or **Open in...** (choose another tab).
@@ -452,7 +454,7 @@ Use this tab to format, minify and check JSON or XML, and to browse it as a tree
 2. Choose an **Indent** (2 spaces, 4 spaces or Tab).
 3. Click **Format** to pretty-print it, or **Minify** to remove white space.
 4. Click **Validate** to check it. Errors show below the box.
-5. Use the **Tree** panel on the left. Click an item to select it in the text.
+5. Use the **Tree** panel on the left. JSON and XML trees open the same way: the root and its first level are expanded, and deeper levels are collapsed. In a large document, first-level items with many children also start collapsed. Click an item to select it in the text.
 6. Click **Copy** to copy the text.
 
 JSON numbers keep their exact digits, and duplicate keys are flagged.

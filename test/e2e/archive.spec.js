@@ -76,6 +76,44 @@ test.describe('Archive tab', () => {
     expect(await page.evaluate(() => window.AppBuffer.get().length)).toBe(480);
   });
 
+  for (const vp of [{ width: 1280, height: 800 }, { width: 412, height: 915 }]) {
+    test('the Name column has room: names wrap only at "/" and keep their indentation (' + vp.width + 'px)', async ({ page }) => {
+      await page.setViewportSize(vp);
+      await page.goto('/#archive');
+      const zip = Buffer.from(await Archive.create('zip', [
+        { name: 'readme.txt', data: 'x'.repeat(600), mtime },
+        { name: 'logs/trace-0001.txt', data: 'y'.repeat(1500), mtime },
+        { name: 'inner-configs.zip', data: await Archive.create('zip', [{ name: 'a.txt', data: 'a', mtime }]), mtime },
+        { name: 'very/deep/folder/structure/for/testing/a-long-file-name.txt', data: 'z', mtime },
+      ]));
+      await page.setInputFiles('#arFile', { name: 'names.zip', mimeType: 'application/zip', buffer: zip });
+      await page.click('#arTestAll');
+      await expect(page.locator('#arListNote')).toHaveText('Tested 4 files: 4 OK.');
+      const cells = await page.$$eval('#arRows th.ar-name', (ths) => ths.map((th) => {
+        const base = th.querySelector('.ar-base');
+        const r = document.createRange();
+        r.selectNodeContents(th);
+        const tops = new Set([...r.getClientRects()].filter((x) => x.width > 0).map((x) => Math.round(x.top)));
+        return {
+          text: th.textContent,
+          baseLines: base.getClientRects().length,
+          lines: tops.size,
+          wbr: th.querySelectorAll('wbr').length,
+          pad: parseFloat(getComputedStyle(th).paddingLeft),
+        };
+      }));
+      expect(cells.map((c) => c.text)).toEqual(['readme.txt', 'logs/trace-0001.txt', 'inner-configs.zip', 'very/deep/folder/structure/for/testing/a-long-file-name.txt']);
+      for (const c of cells) expect(c.baseLines, c.text + ': the file name is not split').toBe(1);
+      expect(cells.slice(0, 3).map((c) => c.lines)).toEqual([1, 1, 1]); // short names fit on one line
+      expect(cells.map((c) => c.wbr)).toEqual([0, 1, 0, 6]); // a break opportunity after each '/'
+      expect(cells[1].pad).toBeGreaterThan(cells[0].pad); // folder depth indents the name
+      expect(cells[3].pad).toBeGreaterThan(cells[1].pad);
+      // the other columns keep sizes and dates on one line
+      const nowrap = await page.$$eval('#arRows tr:first-child td.ar-num, #arRows tr:first-child td.ar-when span', (els) => els.map((e) => e.getClientRects().length));
+      expect(nowrap.every((n) => n === 1)).toBe(true);
+    });
+  }
+
   test('nested archives open with Browse and the breadcrumb goes back', async ({ page }) => {
     await page.goto('/#archive');
     await page.setInputFiles('#arFile', { name: 'sample.zip', mimeType: 'application/zip', buffer: await sampleZip() });

@@ -319,6 +319,20 @@ test.describe('Diff tab: text mode and moved blocks', () => {
     await expect(page.locator('#cmpUnified')).toBeHidden();
   });
 
+  test('binary summary: an 8-byte moved block, a changed and an inserted byte; the legend explains the offsets', async ({ page }) => {
+    await page.goto('/');
+    await openTab(page, 'compare');
+    await page.fill('#cmpInA', '01 02 03 04 05 06 07 08 11 12 13 14 15 16 17 18 21 22 23 24 25 26 27 28 31 32 33 34 35 36 37 38');
+    await page.fill('#cmpInB', '01 02 03 04 05 06 07 08 21 22 23 24 25 26 27 28 11 12 13 14 15 16 17 18 31 32 FF 34 35 36 37 38 39');
+    await page.click('#cmpCompare');
+    await expect(page.locator('#cmpSummary')).toContainText('A: 32 bytes, B: 33 bytes — 3 differences: 1 changed, 1 inserted, 0 deleted, 1 moved (8 bytes, ⇅), 23 equal.');
+    await expect(page.locator('#cmpList tr')).toHaveCount(4); // the ops: both ends of the move, the change, the insertion
+    await expect(page.locator('#cmpCur')).toHaveText('Press Next difference (or n) to step through the 4 rows of the Differences list.');
+    await page.click('#cmpNext');
+    await expect(page.locator('#cmpCur')).toHaveText('Difference 1 of 4 in the list: 8 bytes deleted from A at A 0x8, B 0x8; 8 bytes moved from A 0x8 to B 0x10');
+    await expect(page.locator('#tab-compare .cmp-legend').first()).toContainText("Offsets are each pane's own");
+  });
+
   test('binary moved blocks: hex panes, list, jump to the other end, summary', async ({ page }) => {
     await page.goto('/');
     await openTab(page, 'compare');
@@ -334,7 +348,9 @@ test.describe('Diff tab: text mode and moved blocks', () => {
       window.AppPanels.compare.loadA(a, 'a.bin');
       window.AppPanels.compare.loadB(b, 'b.bin');
     });
-    await expect(page.locator('#cmpSummary')).toContainText('Moved: 64 bytes in 1 block (⇅).');
+    // the moved bytes count once, as moved, not also as deleted and inserted
+    await expect(page.locator('#cmpSummary')).toContainText('2 differences: 0 changed, 0 inserted, 1 deleted, 1 moved (64 bytes, ⇅), 300 equal.');
+    await expect(page.locator('#cmpListNote')).toContainText('A moved block is listed at both ends');
     await expect(page.locator('#cmpPaneA .hv-hex .hv-b.df-mov').first()).toBeVisible();
     const outline = await page.locator('#cmpPaneA .hv-hex .hv-b.df-mov').first().evaluate((e) => getComputedStyle(e).outlineStyle);
     expect(outline).toBe('dashed');
@@ -345,7 +361,8 @@ test.describe('Diff tab: text mode and moved blocks', () => {
     await expect(page.locator('#cmpCur')).toContainText('64 bytes moved to B 0xFA from A 0x32');
     await expect(page.locator('#cmpPaneB .hv-hex .hv-b.df-mov.df-cur').first()).toBeVisible();
     await page.uncheck('#cmpBinMoves');
-    await expect(page.locator('#cmpSummary')).not.toContainText('Moved');
+    await expect(page.locator('#cmpSummary')).toContainText('3 differences: 0 changed, 64 inserted, 64 deleted, 300 equal.');
+    await expect(page.locator('#cmpSummary')).not.toContainText('moved');
     await expect(page.locator('#cmpPaneA .hv-hex .hv-b.df-mov')).toHaveCount(0);
   });
 
@@ -397,7 +414,7 @@ test.describe('Diff tab: text mode and moved blocks', () => {
         window.AppPanels.compare.loadA(a, 'a.bin');
         window.AppPanels.compare.loadB(b, 'b.bin');
       });
-      await expect(page.locator('#cmpSummary')).toContainText('Moved:');
+      await expect(page.locator('#cmpSummary')).toContainText(' moved (');
       await page.locator('#cmpList .cmp-go-move').first().click();
       expect(ids(await new AxeBuilder({ page }).include('#tab-compare').withTags(TAGS).analyze())).toEqual([]);
     });

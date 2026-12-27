@@ -516,7 +516,7 @@
     const o = result.ops[oi];
     if (scroll !== false) scrollToSlot(slotStart[oi]);
     repaint();
-    els.cur.textContent = 'Difference ' + num(cur + 1) + ' of ' + num(diffIdx.length) + ': ' + describeOp(o);
+    els.cur.textContent = 'Difference ' + num(cur + 1) + ' of ' + num(diffIdx.length) + (movesA.length ? ' in the list' : '') + ': ' + describeOp(o);
     els.prev.disabled = cur <= 0;
     els.next.disabled = cur >= diffIdx.length - 1;
     const old = els.list.querySelector('tr[aria-current]');
@@ -579,8 +579,9 @@
     }
     els.list.appendChild(frag);
     els.listWrap.hidden = diffIdx.length === 0;
-    els.listNote.textContent = diffIdx.length > LIST_MAX
-      ? 'Showing the first ' + num(LIST_MAX) + ' of ' + num(diffIdx.length) + ' differences; Next / Previous reach all of them.' : '';
+    els.listNote.textContent = (diffIdx.length > LIST_MAX
+      ? 'Showing the first ' + num(LIST_MAX) + ' of ' + num(diffIdx.length) + ' differences; Next / Previous reach all of them. ' : '') +
+      (movesA.length ? 'A moved block is listed at both ends: where it was deleted from A and where it was inserted in B (⇅).' : '');
   }
   els.list.addEventListener('click', (e) => {
     const mb = e.target.closest && e.target.closest('.cmp-go-move');
@@ -595,11 +596,12 @@
     const s = r.stats;
     const sizes = 'A: ' + plural(r.aLength, 'byte') + ', B: ' + plural(r.bLength, 'byte');
     if (r.identical) return 'A and B are identical (' + plural(r.aLength, 'byte') + ').';
+    // Bytes of a moved block count only as moved (ByteDiff stats), and each move is one difference.
     return sizes + ' — ' + plural(s.differences, 'difference') + ': ' + num(s.changed) + ' changed, ' + num(s.inserted) +
-      ' inserted, ' + num(s.deleted) + ' deleted, ' + num(s.equal) + ' equal. First difference at A ' + hexOff(s.firstDiff.a) +
+      ' inserted, ' + num(s.deleted) + ' deleted, ' + (s.movedBlocks ? num(s.movedBlocks) + ' moved (' + plural(s.moved, 'byte') + ', ⇅), ' : '') +
+      num(s.equal) + ' equal. First difference at A ' + hexOff(s.firstDiff.a) +
       ', B ' + hexOff(s.firstDiff.b) + '. (' + (r.mode === 'aligned' ? 'aligned' : 'positional') + ', ' +
       (r.timeMs < 1 ? '<1' : Math.round(r.timeMs)) + ' ms)' +
-      (s.moved ? ' Moved: ' + plural(s.moved, 'byte') + ' in ' + plural(s.movedBlocks, 'block') + ' (⇅).' : '') +
       (r.movesSkipped ? ' Too much data changed to look for moved blocks.' : '');
   }
 
@@ -633,7 +635,10 @@
     renderList();
     els.prev.disabled = true;
     els.next.disabled = diffIdx.length === 0;
-    els.cur.textContent = diffIdx.length ? 'Press Next difference (or n) to step through the ' + plural(diffIdx.length, 'difference') + '.' : '';
+    // With moved blocks the list has more rows than the summary has differences (a move is listed at both ends).
+    els.cur.textContent = !diffIdx.length ? ''
+      : movesA.length ? 'Press Next difference (or n) to step through the ' + plural(diffIdx.length, 'row') + ' of the Differences list.'
+        : 'Press Next difference (or n) to step through the ' + plural(diffIdx.length, 'difference') + '.';
   }
   els.compare.addEventListener('click', run);
   els.mode.addEventListener('change', () => { if (result) run(); });

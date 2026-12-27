@@ -206,6 +206,17 @@ test.describe('Outline', () => {
     await expect(page.locator('#jsonWarn')).toContainText('not processed');
   });
 
+  test('JSON and XML trees open the same way: the root and its first level expanded', async ({ page }) => {
+    await page.goto('/#json');
+    const state = () => page.$$eval('#jsonOutline [role=treeitem][aria-expanded]', (els) => els.map((e) => e.getAttribute('aria-level') + ' ' + e.querySelector(':scope > .ol-row > .ol-label').textContent + ' ' + e.getAttribute('aria-expanded')));
+    await page.fill('#jsonText', '{"terminal": {"id": "T1", "amounts": [1, 2], "x": {"y": 1}}, "list": [1]}');
+    await page.click('#jsonFormat');
+    await expect.poll(state).toEqual(['1 (root) true', '2 terminal true', '3 amounts false', '3 x false', '2 list true']);
+    await page.fill('#jsonText', '<cards><card id="1"><pan>4761</pan><exp><m>1</m></exp></card><list><i>1</i></list></cards>');
+    await page.click('#jsonFormat');
+    await expect.poll(state).toEqual(['1 <cards> true', '2 <card> true', '3 <exp> false', '2 <list> true']);
+  });
+
   test('an .xml file dropped on the page opens in the JSON / XML tab', async ({ page }) => {
     await page.goto('/');
     await page.evaluate(() => {

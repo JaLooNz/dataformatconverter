@@ -44,9 +44,26 @@ function check(a, b, r) {
   }
   assert.equal(ai, a.length);
   assert.equal(bi, b.length);
+  // moved bytes count only as moved: with the moved bytes outside equal ops, every byte of each side
+  // is counted exactly once
+  const movedOutside = (isA) => {
+    let n = 0;
+    for (const m of r.moves) {
+      const p0 = isA ? m.aStart : m.bStart;
+      for (let p = p0; p < p0 + m.len; p++) {
+        const o = r.ops.find((x) => (isA ? x.aStart <= p && p < x.aStart + x.aLen : x.bStart <= p && p < x.bStart + x.bLen));
+        if (o.kind !== 'equal') n++;
+      }
+    }
+    return n;
+  };
   const s = r.stats;
-  assert.equal(s.equal + s.changed + s.deleted, a.length);
-  assert.equal(s.equal + s.changed + s.inserted, b.length);
+  const mA = r.moves.length ? movedOutside(true) : 0;
+  const mB = r.moves.length ? movedOutside(false) : 0;
+  assert.equal(s.equal + s.changed + s.deleted + mA, a.length);
+  assert.equal(s.equal + s.changed + s.inserted + mB, b.length);
+  assert.equal(s.diffOps, r.ops.filter((o) => o.kind !== 'equal').length);
+  assert.ok(s.differences <= s.diffOps + s.movedBlocks);
 }
 
 test('identical inputs', () => {
@@ -85,7 +102,7 @@ test('single replace in the middle', () => {
   check(a, b, r);
   assert.deepEqual(kinds(r), ['equal', 'replace', 'equal']);
   assert.deepEqual(nonEq(r)[0], { kind: 'replace', aStart: 2, aLen: 1, bStart: 2, bLen: 1 });
-  assert.deepEqual(r.stats, { equal: 4, changed: 1, inserted: 0, deleted: 0, differences: 1, firstDiff: { a: 2, b: 2 }, moved: 0, movedBlocks: 0 });
+  assert.deepEqual(r.stats, { equal: 4, changed: 1, inserted: 0, deleted: 0, differences: 1, firstDiff: { a: 2, b: 2 }, diffOps: 1, moved: 0, movedBlocks: 0 });
   assert.equal(r.editDistance, 2);
 });
 
@@ -281,12 +298,36 @@ test('a block moved to another place is reported as a move, ops unchanged and ap
   assert.deepEqual(r.moves[0], { aStart: 50, bStart: 250, len: 64 });
   assert.equal(r.stats.moved, 64);
   assert.equal(r.stats.movedBlocks, 1);
+  // the moved bytes are counted once, as moved: not also as deleted and inserted
+  assert.deepEqual([r.stats.changed, r.stats.inserted, r.stats.deleted, r.stats.differences], [0, 0, 0, 1]);
   for (const o of r.ops) assert.deepEqual(Object.keys(o), ['kind', 'aStart', 'aLen', 'bStart', 'bLen']);
   // the moved bytes really are deleted in A and inserted in B
   const delA = r.ops.find((o) => o.kind !== 'equal' && o.aStart <= 50 && o.aStart + o.aLen >= 114);
   const insB = r.ops.find((o) => o.kind !== 'equal' && o.bStart <= 250 && o.bStart + o.bLen >= 314);
   assert.ok(delA && insB);
   assert.equal(ByteDiff.diff(a, b, { moves: false }).moves.length, 0);
+});
+
+test('summary counts with an 8-byte moved block, a changed byte and an inserted byte (the user guide example)', () => {
+  const h = (t) => Uint8Array.from(t.split(' ').map((x) => parseInt(x, 16)));
+  const a = h('01 02 03 04 05 06 07 08 11 12 13 14 15 16 17 18 21 22 23 24 25 26 27 28 31 32 33 34 35 36 37 38');
+  const b = h('01 02 03 04 05 06 07 08 21 22 23 24 25 26 27 28 11 12 13 14 15 16 17 18 31 32 FF 34 35 36 37 38 39');
+  const r = ByteDiff.diff(a, b);
+  check(a, b, r);
+  assert.deepEqual(r.moves, [{ aStart: 8, bStart: 16, len: 8 }]);
+  const s = r.stats;
+  assert.deepEqual([s.differences, s.changed, s.inserted, s.deleted, s.moved, s.movedBlocks, s.diffOps], [3, 1, 1, 0, 8, 1, 4]);
+  // without the move search the same bytes are plain deletions and insertions
+  const n = ByteDiff.diff(a, b, { moves: false }).stats;
+  assert.deepEqual([n.differences, n.changed, n.inserted, n.deleted, n.moved], [4, 1, 9, 8, 0]);
+  // a replace whose A side moved: its B byte counts as inserted
+  const blk = h('A1 A2 A3 A4 A5 A6 A7 A8 A9 AA');
+  const c = new Uint8Array([...blk, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  const d = new Uint8Array([...h('B1 B2 B3 B4 B5 B6 B7 B8 B9 BA'), 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, ...blk]);
+  const rc = ByteDiff.diff(c, d, { mode: 'positional' });
+  check(c, d, rc);
+  assert.deepEqual(rc.moves, [{ aStart: 0, bStart: 20, len: 10 }]);
+  assert.deepEqual([rc.stats.differences, rc.stats.changed, rc.stats.inserted, rc.stats.deleted, rc.stats.moved], [2, 0, 10, 0, 10]);
 });
 
 test('moves: minimum length, each byte used once, swapped blocks', () => {

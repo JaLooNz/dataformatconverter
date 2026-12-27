@@ -11,6 +11,7 @@ First versioned release. Everything runs in the browser; the server only serves 
 - gzip, zlib and raw deflate decode (with header and checksum details) and encode; CBOR and MessagePack to and from JSON.
 - Hex editor with insert and overwrite modes, undo, range selection, checksums, hashes and a data inspector.
 - Diff tab (was Compare): binary diff with changed, inserted and deleted bytes marked, and a text diff (side by side or unified, changed words marked, ignore white space / case / line endings, copy as a unified diff). Both detect moved blocks.
+- Fixes: archive names wrap only at folder separators; JSON and XML trees open alike; RSA / ECC Verify shows the checked signature (raw and DER); the chosen example stays selected (with Reload); the binary diff counts moved bytes once.
 - User guide (docs/USER-GUIDE.md) with screenshots of every tool; Docker Hub overview page (docs/DOCKERHUB.md) linking to the README and the guide; clearer page title, description and keywords.
 - Outline panel for navigation in the APDU / Card, TLV, JSON / XML, Archive, Structure and ASN.1 tabs (traces grouped by phase), plus a context menu on decoded fields; links between AFL records and their READ RECORD exchanges and between PPSE / PSE entries and their SELECTs, with Back.
 - JSON tab is now JSON / XML: XML format, minify, validate and tree view.

@@ -18,10 +18,50 @@ test.describe('APDU / Card tab', () => {
           await expect(page.locator('#apduOut .error-text'), ex.label + ': decode error').toHaveCount(0);
           await expect(page.locator('#apduOut .sev-error'), ex.label + ': error rows').toHaveCount(0);
         }
-        // the example select resets so the same example can be chosen again
-        await expect(page.locator('#apduExample')).toHaveValue('');
+        // the example stays selected, so the screen shows which one is loaded
+        await expect(page.locator('#apduExample')).toHaveValue(ex.value);
       });
     }
+  });
+
+  test('Example pickers keep the loaded example until the input changes; Reload loads it again', async ({ page }) => {
+    await page.goto('/#apdu');
+    const reload = page.locator('#apduExampleReload');
+    await expect(reload).toBeHidden();
+    await page.selectOption('#apduExample', '1');
+    await expect(page.locator('#apduExample')).toHaveValue('1');
+    const text = await page.inputValue('#apduInput');
+    expect(text).not.toBe('');
+    await expect(reload).toBeVisible();
+    // Reload (choosing the same option again fires no change event) restores the input and mode
+    await page.selectOption('#apduMode', 'auto');
+    await reload.click();
+    await expect(page.locator('#apduInput')).toHaveValue(text);
+    await expect(page.locator('#apduExample')).toHaveValue('1');
+    // typing in the input: back to "Choose..."
+    await page.locator('#apduInput').press('End');
+    await page.keyboard.type(' 90 00');
+    await expect(page.locator('#apduExample')).toHaveValue('');
+    await expect(reload).toBeHidden();
+    // choosing the same example again loads it again
+    await page.selectOption('#apduExample', '1');
+    await expect(page.locator('#apduInput')).toHaveValue(text);
+    // other data loaded into the input (Use Convert input) also resets the picker
+    await page.click('#apduFromInput');
+    await expect(page.locator('#apduExample')).toHaveValue('');
+
+    // TLV tab: the same behaviour
+    await page.goto('/#tlv');
+    await page.selectOption('#tlvExample', '0');
+    await expect(page.locator('#tlvExample')).toHaveValue('0');
+    await expect(page.locator('#tlvExampleReload')).toBeVisible();
+    const tlv = await page.inputValue('#tlvInput');
+    await page.fill('#tlvInput', '9F0206000000001000');
+    await expect(page.locator('#tlvExample')).toHaveValue('');
+    await page.selectOption('#tlvExample', '0');
+    await expect(page.locator('#tlvInput')).toHaveValue(tlv);
+    await page.locator('#tlvExampleReload').click();
+    await expect(page.locator('#tlvExample')).toHaveValue('0');
   });
 
   test('clicking a tree node highlights its bytes in the hex pane', async ({ page }) => {

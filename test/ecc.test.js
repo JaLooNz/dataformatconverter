@@ -143,6 +143,14 @@ test('ECDSA RFC 6979 deterministic vector (P-256, SHA-256, "sample")', () => {
   assert.equal(s.r, 'EFD48B2AACB6A8FD1140DD9CD45E81D69D2C877B56AAF991C34D0EA84EAF3716');
   assert.equal(s.s, 'F7CB1C942D657C41D436C7A1B6E29F65F3E900DBB9AFF4064DC4AB2F843ACDA8');
   assert.ok(ok(E.verify({ curve: 'P-256', pub: pub.pub, msg: 'sample', text: true, sig: s.raw })).valid);
+  // verify returns the checked signature normalised: r, s, raw r || s and DER, whichever form came in
+  for (const sig of [s.raw, s.der]) {
+    const v = ok(E.verify({ curve: 'P-256', pub: pub.pub, msg: 'sample', text: true, sig }));
+    assert.deepEqual([v.format, v.r, v.s, v.raw, v.der], [sig === s.raw ? 'raw' : 'der', s.r, s.s, s.raw, s.der]);
+  }
+  const bad = ok(E.verify({ curve: 'P-256', pub: pub.pub, msg: 'samplf', text: true, sig: s.der }));
+  assert.equal(bad.valid, false);
+  assert.equal(bad.raw, s.raw, 'also for an invalid signature');
   // low-S flips s to n - s and still verifies
   const lo = ok(E.sign({ curve: 'P-256', priv: d, msg: 'sample', text: true, deterministic: true, lowS: true }));
   const n = E.raw.getCurve('P-256').n;
@@ -263,6 +271,11 @@ test('SM2 signature: OpenSSL-generated vectors, ZA with user ID, raw and DER', (
   assert.equal(key.curve, 'SM2');
   const m = asciiHex('message digest');
   assert.ok(ok(E.sm2Verify({ pub: key.pub, msg: m, sig: OSSL_SM2_SIG })).valid);
+  const vf = ok(E.sm2Verify({ pub: key.pub, msg: m, sig: OSSL_SM2_SIG }));
+  assert.equal(vf.format, 'der');
+  assert.equal(vf.der, OSSL_SM2_SIG.toUpperCase(), 'DER of the verified (r, s) is the OpenSSL signature');
+  assert.equal(vf.raw, vf.r + vf.s);
+  assert.ok(ok(E.sm2Verify({ pub: key.pub, msg: m, sig: vf.raw })).valid);
   assert.equal(E.sm2Verify({ pub: key.pub, msg: m, sig: OSSL_SM2_SIG_EMPTY_ID }).valid, false);
   assert.ok(E.sm2Verify({ pub: key.pub, msg: m, sig: OSSL_SM2_SIG_EMPTY_ID, id: '' }).valid);
   // ZA = SM3(ENTL || ID || a || b || Gx || Gy || Px || Py), computed independently with node's SM3

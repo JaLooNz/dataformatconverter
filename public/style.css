@@ -527,6 +527,7 @@ input[name="heEndian"] { width: 1.5rem; height: 1.5rem; margin: 0 .25rem 0 0; ve
 .ec-steps dd { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 600px) { .ec-steps { grid-template-columns: minmax(0, 1fr); } .ec-steps dd { margin-bottom: 4px; } }
 .cmp-legend > span { white-space: nowrap; }
+.cmp-legend > span.cmp-legend-note { white-space: normal; }
 
 /* Convert: encoding options and the "Encode as" pane */
 .opt-check { min-height: 24px; }
@@ -617,17 +618,25 @@ header { position: relative; }
 .ar-table thead th { position: sticky; top: 0; background: var(--panel); z-index: 1; padding: 4px 8px 4px 6px; }
 .ar-table th, .ar-table td { padding: 3px 8px 3px 6px; }
 .ar-table td { font-family: inherit; }
+/* The Name column gets room (at least 14em, more as the names need): the other columns keep their content on one line (Check
+   and Actions may wrap between words / buttons), and names break at the <wbr> after each '/'
+   (archive.js); a file name itself stays on one line unless it is very long (.ar-base-long). */
+.ar-table td { white-space: nowrap; overflow-wrap: normal; }
 .ar-table .ar-num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.ar-table td:nth-child(5) { white-space: nowrap; font-variant-numeric: tabular-nums; }
-.ar-name { font-family: var(--mono); font-weight: 400; overflow-wrap: anywhere; white-space: normal !important; }
+.ar-table td.ar-when { white-space: normal; font-variant-numeric: tabular-nums; }
+.ar-when span { white-space: nowrap; }
+.ar-table td.ar-check { white-space: normal; min-width: 9.5em; }
+.ar-table td.ar-acts { white-space: normal; min-width: 14.5em; }
+.ar-name { min-width: min(14em, 45vw); font-family: var(--mono); font-weight: 400; overflow-wrap: break-word; word-break: normal; white-space: normal !important; }
 .ar-path { color: var(--muted); }
+.ar-base { white-space: nowrap; }
+.ar-base.ar-base-long { white-space: normal; overflow-wrap: anywhere; }
 .ar-dirname { font-weight: 600; }
 .ar-tag { margin-left: 6px; padding: 0 6px; border: 1px solid var(--warn); border-radius: 999px; color: var(--warn); font-family: inherit; font-size: 11px; }
 .ar-check { font-size: 12px; }
 .ar-check.ar-ok { color: var(--text); }
 .ar-check.ar-bad { color: var(--error); font-weight: 600; }
 .ar-row-err .ar-base { text-decoration: line-through; text-decoration-color: var(--muted); }
-.ar-acts { white-space: nowrap; }
 .ar-act { min-height: 26px; padding: 1px 8px; margin: 1px 4px 1px 0; font-size: 12px; }
 .ar-files { margin: 0 0 10px; padding: 0; list-style: none; display: grid; gap: 6px; }
 .ar-file { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

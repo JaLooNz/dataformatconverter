@@ -836,6 +836,12 @@
     if (b.length !== 2 * L) fail('Signature: expected DER or raw r||s of ' + 2 * L + ' bytes, got ' + b.length);
     return { r: os2i(b.subarray(0, L)), s: os2i(b.subarray(L)), format: 'raw' };
   }
+  // The verified (r, s) in both encodings, so a caller can show the signature normalised:
+  // { r, s, raw: r || s (order-length each), der }. Values that do not fit the order length stay out.
+  function sigForms(C, r, s) {
+    if (r < 0n || s < 0n || r >> BigInt(8 * C.orderBytes) || s >> BigInt(8 * C.orderBytes)) return {};
+    return { r: hexOf(r, C.orderBytes), s: hexOf(s, C.orderBytes), raw: toHex(concat(i2os(r, C.orderBytes), i2os(s, C.orderBytes))), der: toHex(sigDer(r, s)) };
+  }
   function sigOut(C, r, s, extra) {
     const raw = concat(i2os(r, C.orderBytes), i2os(s, C.orderBytes));
     return Object.assign({ curve: C.name, r: hexOf(r, C.orderBytes), s: hexOf(s, C.orderBytes), raw: toHex(raw), der: toHex(sigDer(r, s)) }, extra);
@@ -875,7 +881,7 @@
     const hash = hashName(o.hash || 'sha256');
     const h = msgHash(o, hash);
     const { r, s, format } = parseSig(C, o.sig);
-    const res = { curve: C.name, format, hash: o.prehashed ? null : hash, digest: toHex(h) };
+    const res = Object.assign({ curve: C.name, format, hash: o.prehashed ? null : hash, digest: toHex(h) }, sigForms(C, r, s));
     if (r <= 0n || r >= C.n || s <= 0n || s >= C.n) return Object.assign(res, { valid: false, reason: 'r or s out of range' });
     if (o.requireLowS && s > C.n >> 1n) return Object.assign(res, { valid: false, reason: 'High S value' });
     const e = mod(bits2int(C, h), C.n);
@@ -1020,7 +1026,7 @@
     const P = pubFromOpts(C, o);
     const { za, e } = sm2E(C, P, o);
     const { r, s, format } = parseSig(C, o.sig);
-    const res = { curve: C.name, format, za: za ? toHex(za) : null, e: toHex(e) };
+    const res = Object.assign({ curve: C.name, format, za: za ? toHex(za) : null, e: toHex(e) }, sigForms(C, r, s));
     if (r <= 0n || r >= C.n || s <= 0n || s >= C.n) return Object.assign(res, { valid: false, reason: 'r or s out of range' });
     const t = mod(r + s, C.n);
     if (t === 0n) return Object.assign(res, { valid: false, reason: 't = 0' });

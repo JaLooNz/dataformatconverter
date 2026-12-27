@@ -167,6 +167,28 @@ test('XML: elements, attributes, text, comments, CDATA with offsets', () => {
   assert.deepStrictEqual(labels(root.children[5].children), ['#text', '<b>']);
 });
 
+test('JSON and XML trees open the same way: the root and its first level; large documents stay compact', () => {
+  const openMap = (nodes, depth = 0, out = []) => {
+    for (const n of nodes) {
+      if (n.children) { out.push(depth + ':' + n.label + ':' + (n.open ? 'open' : 'closed')); openMap(n.children, depth + 1, out); }
+    }
+    return out;
+  };
+  const j = OM.fromJson('{"terminal": {"id": "T1", "amounts": [1, 2], "x": {"y": {"z": 1}}}, "list": [1]}', Codec);
+  assert.deepStrictEqual(openMap(j.nodes), ['0:(root):open', '1:terminal:open', '2:amounts:closed', '2:x:closed', '3:y:closed', '1:list:open']);
+  const x = OM.fromXml(X.parse('<?xml version="1.0"?><cards><card id="1"><pan>4761</pan><exp><m>1</m></exp></card><list><i>1</i></list></cards>'));
+  assert.deepStrictEqual(openMap(x.nodes), ['0:<cards>:open', '1:<card>:open', '2:<exp>:closed', '1:<list>:open']);
+  // a large document: the root opens, first-level children that would push the tree over 400 rows stay closed
+  const big = {};
+  for (let i = 0; i < 5; i++) big['k' + i] = Array.from({ length: 150 }, (_, n) => n);
+  const b = OM.fromJson(JSON.stringify(big), Codec);
+  assert.ok(b.nodes[0].open);
+  assert.deepStrictEqual(b.nodes[0].children.map((n) => !!n.open), [true, true, false, false, false]);
+  const bx = OM.fromXml(X.parse('<r>' + Array.from({ length: 500 }, (_, n) => '<e><v>' + n + '</v><w/></e>').join('') + '</r>'));
+  assert.ok(bx.nodes[0].open);
+  assert.ok(bx.nodes[0].children.every((n) => !n.open), 'a root with 500 children keeps them closed');
+});
+
 test('archive: folder tree from paths, sorted, with nested archives', () => {
   const entries = [
     { index: 0, name: 'b.txt', size: 3 },

@@ -193,8 +193,12 @@ test.describe('Crypto tab', () => {
       await page.selectOption('#cr-rsasig-scheme', scheme);
       await act(page, 'rsasig', 'sign');
       await expect(page.locator('#cr-rsasig-out-sig')).not.toHaveValue('');
+      const signed = await page.inputValue('#cr-rsasig-sig');
       await act(page, 'rsasig', 'verify');
       await expect(page.locator('#cr-rsasig-out-verdict')).toHaveText(/^Valid: the signature is correct/);
+      // after Verify the Signature output holds the checked signature, with its buffer actions
+      await expect(page.locator('#cr-rsasig-out-sig')).toHaveValue(signed);
+      await expect(page.locator('#cr-rsasig-use-sig')).toBeEnabled();
     }
     // ISO 9796-2 total recovery: the message comes back out of the signature
     await expect(page.locator('#cr-rsasig-out-recovered')).toHaveValue('6D 65 73 73 61 67 65 20 74 6F 20 73 69 67 6E');
@@ -240,9 +244,27 @@ test.describe('Crypto tab', () => {
     expect((await page.inputValue('#cr-eckey-pub')).split(' ')).toHaveLength(133);
     await page.selectOption('#cr-ecsig-scheme', 'ecdsa');
     await page.selectOption('#cr-ecsig-hash', 'sha512');
+    await page.selectOption('#cr-ecsig-format', 'der');
     await act(page, 'ecsig', 'sign');
+    const der = await page.inputValue('#cr-ecsig-sig');
+    expect(der.startsWith('30 ')).toBe(true);
+    await expect(page.locator('#cr-ecsig-out-sigDer')).toHaveValue(der);
+    const raw = await page.inputValue('#cr-ecsig-out-sigRaw');
+    expect(raw.split(' ')).toHaveLength(132); // r || s, 66 bytes each on P-521
+    // Verify (with the input field only) fills the outputs: the checked bytes, raw r || s and DER
     await act(page, 'ecsig', 'verify');
     await expect(page.locator('#cr-ecsig-out-verdict')).toHaveText(/^Valid/);
+    await expect(page.locator('#cr-ecsig-out-sig')).toHaveValue(der);
+    await expect(page.locator('#cr-ecsig-out-sigRaw')).toHaveValue(raw);
+    await expect(page.locator('#cr-ecsig-out-sigDer')).toHaveValue(der);
+    await expect(page.locator('#cr-ecsig-use-sig')).toBeEnabled();
+    // a raw r || s signature verifies too and is shown in both forms
+    await page.fill('#cr-ecsig-sig', raw);
+    await act(page, 'ecsig', 'verify');
+    await expect(page.locator('#cr-ecsig-out-verdict')).toHaveText(/^Valid/);
+    await expect(page.locator('#cr-ecsig-out-sig')).toHaveValue(raw);
+    await expect(page.locator('#cr-ecsig-out-sigDer')).toHaveValue(der);
+    await page.fill('#cr-ecsig-sig', der);
     // deterministic: signing again gives the same signature
     const sig1 = await page.inputValue('#cr-ecsig-sig');
     await act(page, 'ecsig', 'sign');
@@ -260,8 +282,10 @@ test.describe('Crypto tab', () => {
     await page.selectOption('#cr-ecsig-hash', 'sha256');
     await act(page, 'ecsig', 'sign');
     expect((await page.inputValue('#cr-ecsig-sig')).split(' ')).toHaveLength(64);
+    await expect(page.locator('#cr-ecsig-out-sigRaw')).toBeHidden(); // EC-SDSA has one fixed encoding
     await act(page, 'ecsig', 'verify');
     await expect(page.locator('#cr-ecsig-out-verdict')).toHaveText(/^Valid/);
+    await expect(page.locator('#cr-ecsig-out-sig')).toHaveValue(await page.inputValue('#cr-ecsig-sig'));
     await typed(page, 'other data', 'text');
     await act(page, 'ecsig', 'verify');
     await expect(page.locator('#cr-ecsig-out-verdict')).toHaveText(/^Invalid/);

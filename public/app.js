@@ -1674,7 +1674,10 @@
     return fields;
   }
 
+  let apduExamplePick = null; // examplePicker()s, set up with their tabs
+  let tlvExamplePick = null;
   function runApdu() {
+    if (apduExamplePick) apduExamplePick.sync();
     apduView.clear();
     if (!decoder) { apduView.error('Decoder failed to load.'); return; }
     const mode = $('apduMode').value;
@@ -1913,6 +1916,33 @@
   const apduLog = hasTraceLog ? createLogUi({ fieldset: 'apduLogChannels', groups: 'apduLogGroups', summary: 'apduLogSummary' }, 'apdu', () => runApdu())
     : { use() { throw new Error('Log support failed to load'); }, summary() {}, hide() {} };
 
+  // Example pickers (APDU / Card, TLV): the chosen example stays selected while the input holds it, so
+  // the screen shows what is loaded. Editing the input, or loading other data into it, sets the picker
+  // back to "Choose...". The Reload button (shown while an example is selected) loads it again, since
+  // choosing the selected option again fires no change event.
+  function examplePicker(selId, inputId, load) {
+    const sel = $(selId);
+    const input = $(inputId);
+    const reload = $(selId + 'Reload');
+    let loaded = null; // the input text the example put there
+    function reset() {
+      sel.value = '';
+      loaded = null;
+      if (reload) reload.hidden = true;
+    }
+    function pick() {
+      if (sel.value === '') { reset(); return; }
+      loaded = null; // not compared while the example loads (load() decodes, which calls sync())
+      load(parseInt(sel.value, 10));
+      loaded = input.value;
+      if (reload) reload.hidden = false;
+    }
+    sel.addEventListener('change', pick);
+    if (reload) reload.addEventListener('click', pick);
+    input.addEventListener('input', () => { if (loaded !== null) reset(); });
+    return { sync() { if (loaded !== null && input.value !== loaded) reset(); } };
+  }
+
   if (decoder) {
     initApdu();
     $('apduMode').addEventListener('change', () => setApduMode($('apduMode').value));
@@ -1920,13 +1950,12 @@
     $('apduDecodeBtn').addEventListener('click', runApdu);
     $('apduAllBits').addEventListener('change', () => { if ($('apduOut').childNodes.length) runApdu(); });
     $('apduInput').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) runApdu(); });
-    $('apduExample').addEventListener('change', (e) => {
-      const ex = APDU_EXAMPLES[parseInt(e.target.value, 10)];
+    apduExamplePick = examplePicker('apduExample', 'apduInput', (i) => {
+      const ex = APDU_EXAMPLES[i];
       if (!ex) return;
       setApduMode(ex[1]);
       $('apduInput').value = ex[2];
       if (ex[3]) $('apduTag').value = ex[3];
-      e.target.value = '';
       const offer = $('apduCapkOffer');
       if (offer) { offer.dataset.want = ex[4] === 'oda' ? '1' : ''; offerExampleKey(); }
       runApdu();
@@ -2021,6 +2050,7 @@
   }
 
   function runTlv() {
+    if (tlvExamplePick) tlvExamplePick.sync();
     tlvView.clear();
     try {
       const fmt = $('tlvInFormat').value;
@@ -2067,18 +2097,18 @@
     o.textContent = ex[0];
     $('tlvExample').appendChild(o);
   });
-  $('tlvExample').addEventListener('change', (e) => {
-    const ex = TLV_EXAMPLES[parseInt(e.target.value, 10)];
+  tlvExamplePick = examplePicker('tlvExample', 'tlvInput', (i) => {
+    const ex = TLV_EXAMPLES[i];
     if (!ex) return;
     $('tlvInput').value = ex[1];
     $('tlvInFormat').value = 'auto';
-    e.target.value = '';
     runTlv();
   });
 
   $('tlvFromInput').addEventListener('click', () => {
     $('tlvInput').value = Codec.bytesToHex(bytes);
     $('tlvInFormat').value = 'hex';
+    if (tlvExamplePick) tlvExamplePick.sync();
   });
 
   $('tlvToJson').addEventListener('click', () => {

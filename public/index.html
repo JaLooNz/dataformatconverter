@@ -390,7 +390,7 @@
       <p id="cmpSummary" class="asn1-summary" aria-live="polite"></p>
       <p id="cmpFallback" class="muted note-box" hidden></p>
       <div id="cmpView" hidden>
-        <p class="cmp-legend muted"><span><span class="cmp-key df-rep">AB</span> changed (wavy underline)</span><span><span class="cmp-key df-ins">AB</span> inserted in B (boxed)</span><span><span class="cmp-key df-del">AB</span> deleted from A (struck through)</span><span><span class="cmp-key df-mov">AB</span> moved block (dashed box; ⇅ in the margin)</span><span><span class="cmp-key df-gap">··</span> gap</span><span><span class="cmp-key">•</span> row with a difference</span><span><span class="cmp-key">▶</span> current difference</span></p>
+        <p class="cmp-legend muted"><span><span class="cmp-key df-rep">AB</span> changed (wavy underline)</span><span><span class="cmp-key df-ins">AB</span> inserted in B (boxed)</span><span><span class="cmp-key df-del">AB</span> deleted from A (struck through)</span><span><span class="cmp-key df-mov">AB</span> moved block (dashed box; ⇅ in the margin)</span><span><span class="cmp-key df-gap">··</span> gap</span><span><span class="cmp-key">•</span> row with a difference</span><span><span class="cmp-key">▶</span> current difference</span><span class="cmp-legend-note">Offsets are each pane&apos;s own: gaps keep rows aligned, so A and B offsets can differ on a row</span></p>
         <div class="cmp-panes">
           <div class="cmp-pane"><h3>A</h3><div id="cmpPaneA" class="cmp-host"></div></div>
           <div class="cmp-pane"><h3>B</h3><div id="cmpPaneB" class="cmp-host"></div></div>
@@ -437,10 +437,12 @@
         <button type="button" id="apduCapkBtn" class="capk-open" aria-haspopup="dialog" title="EMV CA public keys stored in this browser, used to recover certificates and check signatures">CA keys (0)</button>
         <button id="apduDecodeBtn" class="primary">Decode</button>
         <label>Example
-          <select id="apduExample">
+          <select id="apduExample" aria-describedby="apduExampleNote">
             <option value="">Choose...</option>
           </select>
         </label>
+        <button type="button" id="apduExampleReload" hidden aria-label="Reload example" title="Load the chosen example again (undoes changes to the input, mode and tag)">Reload</button>
+        <span id="apduExampleNote" class="visually-hidden">Stays on the loaded example until you change the input.</span>
         <button id="apduFromInput">Use Convert input</button>
         <label class="muted"><input type="checkbox" id="apduAllBits"> show unset bits</label>
         <label class="muted"><input type="checkbox" id="apduShowBytes" checked> show bytes</label>
@@ -551,10 +553,12 @@
             <button id="tlvDecodeBtn" class="primary">Decode</button>
             <button id="tlvFromInput">Use Convert input</button>
             <label>Example
-              <select id="tlvExample">
+              <select id="tlvExample" aria-describedby="tlvExampleNote">
                 <option value="">Choose...</option>
               </select>
             </label>
+            <button type="button" id="tlvExampleReload" hidden aria-label="Reload example" title="Load the chosen example again (undoes changes to the input)">Reload</button>
+            <span id="tlvExampleNote" class="visually-hidden">Stays on the loaded example until you change the input.</span>
             <label class="muted"><input type="checkbox" id="tlvShowBytes" checked> show bytes</label>
           </div>
           <textarea id="tlvInput" aria-label="TLV data to decode (hex or Base64)" spellcheck="false" placeholder="6F1A840E315041592E5359532E4444463031A5088801025F2D02656E"></textarea>

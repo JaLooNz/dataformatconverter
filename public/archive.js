@@ -57,6 +57,17 @@
     if (text !== undefined && text !== null) e.textContent = text;
     return e;
   }
+  // The folder part of an entry name ("logs/sub/"), with a line-break opportunity (<wbr>) after
+  // each '/', so long names wrap at path separators rather than inside a word.
+  const BASE_NOWRAP_MAX = 40;
+  function pathSpan(dirs) {
+    const span = el('span', 'ar-path');
+    for (const part of dirs.split(/(?<=\/)/)) {
+      span.appendChild(document.createTextNode(part));
+      span.appendChild(document.createElement('wbr'));
+    }
+    return span;
+  }
   function button(text, act, i, aria, title) {
     const b = el('button', 'ar-act', text);
     b.type = 'button';
@@ -218,15 +229,21 @@
       const cut = trimmed.lastIndexOf('/');
       const depth = trimmed ? trimmed.split('/').length - 1 : 0;
       if (depth) th.style.paddingLeft = Math.min(depth, 12) * 12 + 'px';
-      if (cut >= 0) th.appendChild(el('span', 'ar-path', trimmed.slice(0, cut + 1)));
-      th.appendChild(el('span', e.dir ? 'ar-base ar-dirname' : 'ar-base', trimmed.slice(cut + 1) + (e.dir ? '/' : '')));
+      if (cut >= 0) th.appendChild(pathSpan(trimmed.slice(0, cut + 1)));
+      const base = trimmed.slice(cut + 1) + (e.dir ? '/' : '');
+      // a file name stays on one line (the column grows to fit it); only very long ones may wrap
+      th.appendChild(el('span', 'ar-base' + (e.dir ? ' ar-dirname' : '') + (base.length > BASE_NOWRAP_MAX ? ' ar-base-long' : ''), base));
       if (e.encrypted) th.appendChild(el('span', 'ar-tag', 'encrypted'));
       tr.appendChild(th);
       tr.appendChild(el('td', 'ar-num', e.dir ? '—' : size(e.size)));
       tr.appendChild(el('td', 'ar-num', e.dir ? '—' : size(e.compressedSize)));
       const ratio = !e.dir && e.size > 0 && typeof e.compressedSize === 'number' ? Math.round((e.compressedSize / e.size) * 100) + '%' : '—';
       tr.appendChild(el('td', 'ar-num', ratio));
-      tr.appendChild(el('td', null, when(e.mtime)));
+      const wd = el('td', 'ar-when');
+      const w = when(e.mtime);
+      // date and time each stay on one line; the cell may wrap between them
+      w.split(' ').forEach((part, k) => { if (k) wd.appendChild(document.createTextNode(' ')); wd.appendChild(el('span', null, part)); });
+      tr.appendChild(wd);
       tr.appendChild(el('td', null, e.dir ? '—' : e.method || '—'));
       const c = checkText(s, e);
       tr.appendChild(el('td', 'ar-check ' + c.cls, c.text));

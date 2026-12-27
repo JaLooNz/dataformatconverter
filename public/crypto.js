@@ -201,7 +201,7 @@
   // ---------- sections ----------
   // Field: [id, label, kind, extra]. kind: select | key | keyarea | hex | area | text | digits | check.
   // extra: { options: [[value, label]] | () => [[value, label]], placeholder, showIf(values), value, wide }
-  // Output: [id, label, { buf?: true (byte output with buffer actions), area?: true, verdict?: true }]
+  // Output: [id, label, { buf?: true (byte output with buffer actions), area?: true, verdict?: true, showIf(values) }]
   // Action: { id, label, primary?, run(values, ctx) -> result | Promise<result> }
   //   result: { out: { id: Uint8Array | string }, steps: [[label, value]], set: { fieldId: value },
   //             verdict: { ok, text }, table: { caption, head, rows }, done: 'status text' }
@@ -355,6 +355,7 @@
       row.append(lab, field, tools);
       outBox.appendChild(row);
       outs[id] = rec;
+      if (o.showIf) rows['out:' + id] = { row, showIf: o.showIf };
     }
     const note = el('p', 'muted cr-note');
     note.id = pre + 'note';
@@ -857,7 +858,7 @@
       }
     } else r = R().verify(pub, rest, sig, opts);
     const ok = !!(r && r.valid);
-    const out = {};
+    const out = { sig }; // the signature that was checked (Copy / Use as buffer work after Verify too)
     if (r && r.recovered) out.recovered = u8(r.recovered);
     if (iso && out.recovered) out.remainder = rest.slice();
     return {
@@ -990,12 +991,21 @@
       ['userId', 'SM2 signer ID (text, UTF-8)', 'text', { value: '1234567812345678', showIf: (v) => v.scheme === 'sm2' }],
       ['sig', 'Signature (hex; filled by Sign, checked by Verify)', 'area'],
     ],
-    outputs: [['sig', 'Signature', { buf: true }], ['verdict', 'Verification', { verdict: true }]],
+    outputs: [['sig', 'Signature', { buf: true }], ['verdict', 'Verification', { verdict: true }],
+      ['sigRaw', 'Signature as raw r || s', { buf: true, showIf: (v) => v.scheme !== 'ecsdsa' }],
+      ['sigDer', 'Signature as DER', { buf: true, showIf: (v) => v.scheme !== 'ecsdsa' }]],
     actions: [
       { id: 'sign', label: 'Sign', primary: true, run: (v, ctx) => ecSig(v, ctx, true) },
       { id: 'verify', label: 'Verify', run: (v, ctx) => ecSig(v, ctx, false) },
     ],
   });
+  // { sigRaw, sigDer } bytes from an EccCrypto result's raw / der hex (when it has them).
+  function sigForms(r) {
+    const f = {};
+    if (r && r.raw) f.sigRaw = Codec.hexToBytes(r.raw);
+    if (r && r.der) f.sigDer = Codec.hexToBytes(r.der);
+    return f;
+  }
   function ecSig(v, ctx, sign) {
     const k = ecKey(sign);
     if (v.scheme === 'sm2' && !isSm2(k.curve)) throw new Error('SM2 signatures need the SM2 curve: choose it in the ECC key section');
@@ -1011,14 +1021,16 @@
       const r = ec(v.scheme === 'ecsdsa' ? e.sdsaSign(o) : v.scheme === 'sm2' ? e.sm2Sign(o) : e.sign(o));
       const hex = v.scheme === 'ecsdsa' ? r.sig : v.format === 'raw' ? r.raw : r.der;
       const s = Codec.hexToBytes(hex);
-      return { out: { sig: s }, set: { sig: toHex(s) }, steps: detailSteps(Object.assign({}, r, { sig: undefined, raw: undefined, der: undefined })), done: 'Sign: done (' + plural(s.length, 'byte') + ')' };
+      return { out: Object.assign({ sig: s }, sigForms(r)), set: { sig: toHex(s) }, steps: detailSteps(Object.assign({}, r, { sig: undefined, raw: undefined, der: undefined })), done: 'Sign: done (' + plural(s.length, 'byte') + ')' };
     }
     o.pub = k.pub;
     o.sig = hexField(v.sig, 'Signature', true);
     const r = ec(v.scheme === 'ecsdsa' ? e.sdsaVerify(o) : v.scheme === 'sm2' ? e.sm2Verify(o) : e.verify(o));
+    // The Signature output shows the bytes that were checked; ECDSA / SM2 also show them as raw r || s and DER.
     return {
+      out: Object.assign({ sig: o.sig.slice() }, v.scheme === 'ecsdsa' ? {} : sigForms(r)),
       verdict: r.valid ? { ok: true, text: 'the signature is correct' } : { ok: false, text: 'the signature does not verify' + (r.reason ? ' (' + r.reason + ')' : '') },
-      steps: detailSteps(r),
+      steps: detailSteps(Object.assign({}, r, { raw: undefined, der: undefined })),
       done: 'Verify: ' + (r.valid ? 'valid' : 'invalid'),
     };
   }

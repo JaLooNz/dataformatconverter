@@ -11,7 +11,11 @@
  *            in order; together they cover all of A and all of B. 'replace' has aLen === bLen;
  *            'insert' has aLen 0, 'delete' has bLen 0.
  *   r.stats: { equal, changed, inserted, deleted, differences, firstDiff: { a, b } | null,
- *              moved, movedBlocks }
+ *              moved, movedBlocks, diffOps }
+ *            Bytes that belong to a move count only as moved: changed / inserted / deleted leave
+ *            them out (a replaced byte whose A side moved counts as inserted, whose B side moved as
+ *            deleted), and differences counts each move once plus each non-equal op that still has
+ *            bytes of its own. diffOps is the number of non-equal ops (the rows of a difference list).
  *   r.moves: [{ aStart, bStart, len }] sorted by aStart: runs of at least MIN_MOVE (option
  *            minMove) bytes deleted from A (delete / replace ops) that appear unchanged among the
  *            bytes inserted in B (insert / replace ops), so the block was moved, not rewritten. A move
@@ -171,6 +175,41 @@
       else s.deleted += o.aLen;
     }
     return s;
+  }
+
+  // Recount changed / inserted / deleted / differences without the bytes of the moves (see r.stats).
+  function excludeMoved(st, ops, moves) {
+    const mA = moves.map((m) => [m.aStart, m.aStart + m.len]); // moves are sorted by aStart
+    const mB = moves.map((m) => [m.bStart, m.bStart + m.len]).sort((x, y) => x[0] - y[0]);
+    let ia = 0, ib = 0; // ops ascend on both sides, so each side's cursor only moves forward
+    const inA = (p) => { while (ia < mA.length && mA[ia][1] <= p) ia++; return ia < mA.length && mA[ia][0] <= p; };
+    const inB = (p) => { while (ib < mB.length && mB[ib][1] <= p) ib++; return ib < mB.length && mB[ib][0] <= p; };
+    // bytes of [start, end) covered by the intervals in list (sorted, not overlapping)
+    function coveredBy(list, start, end) {
+      let n = 0;
+      let lo = 0, hi = list.length;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (list[mid][1] <= start) lo = mid + 1; else hi = mid; }
+      for (let k = lo; k < list.length && list[k][0] < end; k++) n += Math.min(end, list[k][1]) - Math.max(start, list[k][0]);
+      return n;
+    }
+    let changed = 0, inserted = 0, deleted = 0, differences = moves.length;
+    for (const o of ops) {
+      let own = 0;
+      if (o.kind === 'delete') { own = o.aLen - coveredBy(mA, o.aStart, o.aStart + o.aLen); deleted += own; }
+      else if (o.kind === 'insert') { own = o.bLen - coveredBy(mB, o.bStart, o.bStart + o.bLen); inserted += own; }
+      else if (o.kind === 'replace') {
+        if (!coveredBy(mA, o.aStart, o.aStart + o.aLen) && !coveredBy(mB, o.bStart, o.bStart + o.bLen)) { own = o.aLen; changed += own; }
+        else {
+          for (let i = 0; i < o.aLen; i++) {
+            const a = inA(o.aStart + i), b = inB(o.bStart + i);
+            if (!a && !b) changed++; else if (a && !b) inserted++; else if (b && !a) deleted++; else continue;
+            own++;
+          }
+        }
+      }
+      if (own) differences++;
+    }
+    Object.assign(st, { changed, inserted, deleted, differences });
   }
 
   // Aligned diff of two indexable sequences (Uint8Array, Int32Array of interned ids, strings...):
@@ -374,9 +413,11 @@
       moves = m.moves;
       movesSkipped = m.skipped;
     }
+    st.diffOps = st.differences;
     st.moved = 0;
     for (const m of moves) st.moved += m.len;
     st.movedBlocks = moves.length;
+    if (moves.length) excludeMoved(st, ops, moves);
     const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
     return {
       ops, stats: st, mode, fallback, editDistance, moves, movesSkipped,

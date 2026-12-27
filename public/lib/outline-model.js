@@ -329,6 +329,24 @@
     return undefined;
   }
 
+  // JSON and XML trees open the same way: the top level (the JSON root, the XML root element) is
+  // expanded, and so is each of its children, as long as the rows shown stay under OPEN_ROWS_MAX
+  // (a large document keeps the children that do not fit, and every deeper level, collapsed).
+  const OPEN_ROWS_MAX = 400;
+  function openTop(top) {
+    let rows = top.length;
+    for (const n of top) {
+      if (n.children && n.children.length) { n.open = true; rows += n.children.length; }
+    }
+    for (const n of top) {
+      for (const c of n.children || []) {
+        if (!c.children || !c.children.length || rows + c.children.length > OPEN_ROWS_MAX) continue;
+        c.open = true;
+        rows += c.children.length;
+      }
+    }
+  }
+
   // ---------- JSON ----------
   function fromJson(src, Codec) {
     const text = String(src);
@@ -376,7 +394,6 @@
           n.detail = n.kind === 'object' ? 'object · ' + plural(f.index, 'key') : 'array · ' + plural(f.index, 'item');
           if (!n.children.length) delete n.children;
           delete n.kind;
-          if (stack.length <= 1) n.open = true;
           break;
         }
         case 'str': case 'num': case 'lit': {
@@ -390,7 +407,7 @@
         default: break;
       }
     }
-    if (rootList[0]) rootList[0].open = true;
+    openTop(rootList);
     return { nodes: rootList, count: count + rootList.length, truncated };
   }
 
@@ -424,7 +441,6 @@
           if (onlyText) out.children = kids.filter((k) => k.label[0] === '@');
           else out.children = kids;
           if (!out.children.length) delete out.children;
-          if (depth <= 1) out.open = true;
           return out;
         }
         case 'text': return { label: '#text', detail: cut(oneLine(node.value), 64), target };
@@ -438,6 +454,7 @@
     }
     const nodes = [];
     for (const c of doc.children) { const k = conv(c, 0); if (k) nodes.push(k); }
+    openTop(nodes);
     return { nodes, count, truncated };
   }
 
