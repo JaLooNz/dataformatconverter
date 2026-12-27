@@ -1,13 +1,22 @@
 # Data Format Converter
 
+**Offline data format converter, hex editor and EMV / APDU / TLV decoder that runs in your browser.** Self-hosted with one Docker command, no dependencies, and your data never leaves your machine.
+
 Data format converter via web based applications that can be deployed via local containers, totally offline.
 
-Paste hex, Base64, binary, text or JSON, or drop in a file, and the app converts it, edits it as bytes, or decodes it field by field: smart card APDUs, EMV contactless traces, TLV, ISO 8583, certificates and 76 binary file formats. Everything runs in your browser. The page loads nothing from the internet, and your data never leaves your machine.
+Paste hex, Base64, binary, text, JSON or XML, or drop in a file. The app converts it between formats, edits it as bytes, compares it, or decodes it field by field:
+
+- **Smart card and payment data:** ISO 7816 APDU commands and responses, EMV contact and contactless traces (Books 1–4, A, B, Kernels C-2 to C-8), BER-TLV, GlobalPlatform, ISO 14443, ISO 8583 messages, and EMV offline data authentication with your own CA public keys.
+- **Encodings and files:** hex, Base64, Base32, percent-encoding, UTF-8 / UTF-16 / EBCDIC text, line endings, gzip, CBOR, MessagePack, ASN.1 / X.509 certificates, ZIP / 7z / TAR archives and 76 binary file formats.
+- **Test cryptography:** hashes (SHA-2, SHA-3, SM3), AES, TDES, SM4, CMAC and retail MAC, RSA, ECDSA, EC-SDSA and SM2, plus EMV cryptograms, session keys and PIN blocks.
+
+New here? Read the **[user guide](docs/USER-GUIDE.md)**, a step-by-step tour of every tool with screenshots.
 
 ![APDU trace decoded field by field](docs/screenshots/apdu-trace.png)
 
 ## Contents
 
+- [User guide](docs/USER-GUIDE.md)
 - [Quick start](#quick-start)
 - [What's in the app](#whats-in-the-app)
 - [Conversions](#conversions)

@@ -27,7 +27,7 @@
 
   const TAB_TITLES = {
     hexeditor: 'Hex editor', structure: 'Structure', tlv: 'TLV', apdu: 'APDU / Card', asn1: 'ASN.1', json: 'JSON / XML', convert: 'Convert',
-    compareA: 'Compare A', compareB: 'Compare B', text: 'Text', archive: 'Archive',
+    compareA: 'Diff A', compareB: 'Diff B', text: 'Text', archive: 'Archive',
   };
   const CHOOSER_ORDER = ['hexeditor', 'archive', 'structure', 'tlv', 'apdu', 'asn1', 'json', 'convert', 'compareA', 'compareB', 'text'];
 

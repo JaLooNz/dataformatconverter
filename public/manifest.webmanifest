@@ -1,7 +1,7 @@
 {
   "name": "Data Format Converter",
   "short_name": "DataFormat",
-  "description": "Convert, inspect and decode data formats in the browser, offline.",
+  "description": "Offline data format converter, hex editor and EMV / APDU / TLV decoder in the browser.",
   "id": ".",
   "start_url": ".",
   "scope": ".",

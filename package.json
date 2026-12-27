@@ -2,17 +2,41 @@
   "name": "dataformatconverter",
   "version": "26.12.25",
   "private": true,
-  "description": "Data format converter via web based applications that can be deployed via local containers, totally offline.",
+  "description": "Offline, self-hosted data format converter, hex editor and EMV / APDU / TLV / ASN.1 / ISO 8583 decoder that runs in the browser.",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
     "test": "node --test test/*.test.js",
     "test:e2e": "playwright test"
   },
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "license": "MIT",
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
     "@playwright/test": "1.66.1"
-  }
+  },
+  "keywords": [
+    "data-converter",
+    "hex-editor",
+    "base64",
+    "emv",
+    "apdu",
+    "smart-card",
+    "iso7816",
+    "tlv",
+    "ber-tlv",
+    "asn1",
+    "x509",
+    "iso8583",
+    "globalplatform",
+    "nfc",
+    "cryptography",
+    "sm2",
+    "offline",
+    "pwa",
+    "docker",
+    "self-hosted"
+  ]
 }

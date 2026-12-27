@@ -157,7 +157,7 @@ test.describe('Compare tab', () => {
     await expect.poll(() => page.locator('#cmpPaneB .hv-scroll').evaluate((e) => e.scrollTop)).toBe(4000);
   });
 
-  test('the drop chooser offers Compare A / Compare B', async ({ page }) => {
+  test('the drop chooser offers Diff A / Diff B', async ({ page }) => {
     await page.goto('/');
     const drop = (name, bytes) => page.evaluate(({ name, bytes }) => {
       const dt = new DataTransfer();

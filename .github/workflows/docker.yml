@@ -192,8 +192,8 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
           repository: ${{ secrets.DOCKERHUB_USERNAME }}/dataformatconverter
-          short-description: Data format converter via web based applications that can be deployed via local containers, totally offline.
-          readme-filepath: ./README.md
+          short-description: Offline browser data converter and EMV, APDU, TLV, ASN.1, ISO 8583 decoder. Self-hosted, no deps.
+          readme-filepath: ./docs/DOCKERHUB.md
 
   release:
     # After images are published from main, tag the commit yy.mm.dd and create the GitHub
