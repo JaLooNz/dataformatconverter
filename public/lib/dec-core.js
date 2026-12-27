@@ -2631,6 +2631,7 @@
           const f = decodeCommand(b, opts2);
           history.push(cmd);
           f.name = 'Command ' + n + ': ' + (cmd.insName || 'Unknown INS ' + H(cmd.ins == null ? 0 : cmd.ins));
+          f.id = 'exchange-' + n; // link target (Field.id), see linkTrace
           finish(f, e);
           exchanges.push({ n: n, cmd: cmd, cmdField: f, resp: null, respField: null });
           let ctxCmd = cmd;
@@ -2646,6 +2647,7 @@
           const swF = f.children && f.children[f.children.length - 1];
           const swText = b.length >= 2 ? H(b[b.length - 2]) + H(b[b.length - 1]) + ' ' + (swF && swF.value ? swF.value : '') : 'invalid';
           f.name = (pending ? 'Response ' + pending.n : 'Response (no command)') + ': ' + swText;
+          if (pending) f.id = 'exchange-' + pending.n + '-response';
           if (pending && ctxCmd !== pending.cmd) appendNote(f, 'Decoded as the continuation of ' + (ctxCmd.insName || 'the previous command') + '.');
           finish(f, e);
           if (pending) {
@@ -2693,6 +2695,15 @@
           if (!e.dir) e.dir = last === 'C' ? 'R' : 'C';
           last = e.dir;
           step(e);
+        }
+      }
+      // Module hook that links fields of different exchanges (dec-emv.js: AFL records <-> READ RECORD).
+      if (exchanges.length) {
+        for (const m of tagOrder) {
+          if (typeof m.linkTrace !== 'function') continue;
+          try { m.linkTrace({ kind: 'trace', exchanges: exchanges, fields: out }); } catch (err) {
+            out.push(errField('Trace links', 'Internal error: ' + err.message));
+          }
         }
       }
       if (typeof o.capk === 'function' && exchanges.length) {

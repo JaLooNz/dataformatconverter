@@ -214,7 +214,7 @@ test('GPO command and format 1 response', () => {
   assert.match(emv.tags['80'].decode(H('1980'), makeCtx()).value, /2 bytes/);
   // format 2
   const r2 = c.decodeResponse(H('770A82021980940408010100'), 0x9000, cmd, makeCtx(cmd));
-  assert.strictEqual(find(r2, 'Application File Locator (AFL)').value, '1 entry');
+  assert.strictEqual(find(r2, 'Application File Locator (AFL)').value, '1 entry, 1 record, 0 for ODA');
   assert.ok(c.statusWords['6985']);
 });
 

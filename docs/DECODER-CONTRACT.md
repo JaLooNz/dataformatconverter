@@ -47,8 +47,14 @@ Field {
   children?: Field[]
   offset?: number         // optional explicit position: first byte, absolute within the decoded root
   length?: number         // optional explicit position: number of bytes
+  id?: string             // optional link target: unique within one decode result (one rendered tree)
+  link?: { to: string, label?: string }   // optional link to the field whose id is `to`
 }
 ```
+
+**Links.** A field may carry `id` (unique within the fields given to one `FieldTree.render`) and another field may point at it with `link: { to, label }`. `public/lib/fieldtree.js` renders the link as a small button in the field's row (visible text = `label` without a leading arrow, e.g. `→ exchange #5` shows "exchange #5"; accessible name "Go to exchange #5"). Activating it (click, or Enter on the focused tree item, which then carries `aria-keyshortcuts="Enter"`) expands the target's ancestors and selects, scrolls to and focuses the target, firing `onSelect` so its bytes are highlighted like any selection. The target row then shows a "Back" button, and Alt+Left on the tree goes back (a stack of 50). The buttons have `tabindex="-1"`, so the tree keeps its single Tab stop; tree items of fields with an id carry `data-field-id`. A link to an id that is not in the tree is shown as plain text "… (not in this view)". API: `t.byId(id)`, `t.follow(field)`, `t.back()`. Ids and links are plain data: only set them where the target is in the same result (a trace decode), never in a tag `decode` (it does not know where it ends up).
+
+Ids assigned by the core in `decodeTrace`: `exchange-N` for command N's root field and `exchange-N-response` for its response. `dec-emv.js` adds, per application (SELECT) and GET PROCESSING OPTIONS: `afl-S` on the AFL field (`94`, format 1 or 2 / template 77; S counts the GPOs with an AFL in the trace), `afl-S-eE-rR` on the field of record R of AFL entry E, and `afl-S-x-SFI-R` on records read but not listed in the AFL.
 
 **Byte positions.** The UI (`field-offsets.js`) finds each child's `hex` inside its parent's `hex` to compute byte offsets. That is unambiguous for children listed in order and contiguous, but can land on the wrong place when bytes repeat (e.g. a search string equal to P1-P2) or when a field's `hex` is not the input bytes (e.g. converted values). In those cases set `offset` and `length` explicitly: they are **absolute within the root field returned by the top-level call** (`decodeCommand`, `decodeAs`, ...; for a command the data field starts at 5, or 7 with extended length). Fields carrying both numbers are not searched; their children are still searched inside their `hex`, starting at `offset`.
 Only decoders that know their absolute position may set them (command decoders, stand-alone decoders). A tag `decode` only sees the value bytes, so it must not set them. A decoder that embeds another decode's output must move the positions with `U.shiftPos(field, delta)` when it knows where the embedded bytes start, or remove them with `U.stripPos(field)` (both in `decode-util.js`).
@@ -187,6 +193,19 @@ annotate(info, { capk, now, kernel }) -> Field | null
 ```
 
 The hook may add child fields to `info.fields` (without byte positions) and returns a summary root field or null. A trace's summary goes first, a TLV string's last. `dec-emv.js` implements it with `public/lib/emv-oda.js` (offline data authentication: issuer / ICC certificates, SDA, DDA, CDA, fDDA, XDA). Without `opts.capk` nothing changes.
+
+### The `linkTrace` hook
+
+```js
+linkTrace(info) -> void
+// info = { kind: 'trace', exchanges: [{ n, cmd, cmdField, resp, respField }], fields }
+```
+
+Called by `decodeTrace` for every module that has it, always (no `opts.capk` needed), after the whole trace is decoded and before `annotate`. It may add child fields (without byte positions), change values / notes / severity of decoded fields and set `id` / `link` (see "Links"). A throw becomes an error field "Trace links". `dec-emv.js` uses it for the AFL (sessions from `EmvOda.gatherTrace`, which also lists every READ RECORD attempt in `reads`):
+
+- AFL field value: `4 entries, 7 records, 3 for ODA; 6 of 7 read, missing: SFI 3 record 1; read but not in the AFL: SFI 4 record 1`, `warn` when a record is missing. Each AFL entry has one child per record (`decAfl` makes them, also outside traces: "SFI 1 record 2" = "used for offline data authentication: yes"); in a trace their value adds "— read in exchange #N (READ RECORD 00 B2 02 0C, 9000 OK)" with a link to `exchange-N`, or "— not read in this trace" (`warn`). A child "Records read but not listed in the AFL" lists the others, linked to their exchange.
+- Each READ RECORD command and response (SFI reads, P2 = SFI << 3 | 4) after a GPO with an AFL gets a child "AFL": "entry 2 (SFI 2, records 1–3), record 1 is for offline data authentication" with a link to that AFL record, or "not listed in the AFL"; the note gives the card's SW (a listed record that the card does not return is a `warn`), a re-read and a read out of AFL order.
+- If no decoder produced a `94` field for the GPO response (a kernel module that rejects format 1), an AFL decode is added to the response for the links.
 
 ### Trace entries
 

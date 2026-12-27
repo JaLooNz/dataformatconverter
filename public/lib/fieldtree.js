@@ -15,6 +15,17 @@
  *                                       //    selected field's root when separateRoots)
  *   t.hoverByOffset(offset|null, root?) // -> path array; marks the deepest field (and its ancestors fainter)
  *   t.selected() -> field|null, t.pathOf(field) -> path, t.destroy()
+ *   t.byId(id) -> field|null            // field with Field.id === id
+ *   t.follow(field) -> target|null      // follows field.link (as the link button / Enter do)
+ *   t.back() -> field|null              // returns to where the last followed link started (Alt+Left)
+ *
+ * Links (Field.id / Field.link = { to: id, label }, docs/DECODER-CONTRACT.md): a field with a link gets a
+ * small button in its row (text = label, accessible name "Go to <label>"). Clicking it, or Enter on the
+ * focused tree item, selects the target (expanding its parents, scrolling to it, focusing it and firing
+ * onSelect, so its bytes are highlighted as for any selection). The target row then shows a "Back"
+ * button; Alt+Left goes back as well. The buttons are not Tab stops (tabindex -1), so the tree keeps
+ * one Tab stop; the tree item carries aria-keyshortcuts. A link to an id that is not in the tree is
+ * shown as plain text. Tree items of fields with an id carry data-field-id.
  *
  * DOM is built with textContent only.
  */
@@ -48,6 +59,9 @@
     let sel = null;
     let hoverEls = [];
     let hovered = null;
+    const ids = new Map(); // Field.id -> field
+    const backStack = []; // [{ from: field, to: field }]
+    let backBtn = null;
 
     container.textContent = '';
     const tree = el('ul', 'ft-tree');
@@ -91,6 +105,7 @@
       li.tabIndex = -1;
       li._field = f;
       nodes.set(f, li);
+      if (typeof f.id === 'string' && f.id && !ids.has(f.id)) { ids.set(f.id, f); li.dataset.fieldId = f.id; }
       const kids = (f.children || []).filter((c) => c && typeof c === 'object');
       const collapsible = kids.length > 0 || (f.bits && f.bits.length > 0);
       const row = el('div', 'ft-row');
@@ -105,6 +120,10 @@
         head.appendChild(el('code', 'fhex', f.hex.length > 96 ? f.hex.slice(0, 96) + '… (' + f.hex.length / 2 + ' bytes)' : f.hex));
       }
       row.appendChild(head);
+      if (f.link && typeof f.link === 'object' && typeof f.link.to === 'string') {
+        row.appendChild(linkButton(f.link));
+        li.setAttribute('aria-keyshortcuts', 'Enter');
+      }
       const st = spanText(f);
       if (st) row.title = st;
       li.appendChild(row);
@@ -118,6 +137,63 @@
         setExpanded(li, depth < openDepth);
       }
       return li;
+    }
+
+    function linkText(link) { return String(link.label || ('to ' + link.to)).replace(/^\s*(→|->)\s*/, ''); }
+    function linkButton(link) {
+      const b = el('button', 'ft-link');
+      b.type = 'button';
+      b.tabIndex = -1;
+      b.appendChild(el('span', 'ft-link-arrow', '→ ')).setAttribute('aria-hidden', 'true');
+      b.appendChild(el('span', 'visually-hidden', 'Go to '));
+      b.appendChild(document.createTextNode(linkText(link)));
+      b.title = 'Go to ' + linkText(link) + ' (Enter)';
+      return b;
+    }
+    // A link whose target is not in this tree becomes plain text.
+    function checkLinks() {
+      for (const b of tree.querySelectorAll('button.ft-link')) {
+        const li = itemOf(b);
+        const f = li && li._field;
+        if (f && f.link && ids.has(f.link.to)) continue;
+        const s = el('span', 'ft-link-dead', linkText(f.link) + ' (not in this view)');
+        b.replaceWith(s);
+        if (li) li.removeAttribute('aria-keyshortcuts');
+      }
+    }
+    function linkTarget(f) { return f && f.link && typeof f.link.to === 'string' ? ids.get(f.link.to) || null : null; }
+    function clearBack() {
+      if (!backBtn) return;
+      const li = itemOf(backBtn);
+      backBtn.remove();
+      backBtn = null;
+      if (li) { if (li._field && linkTarget(li._field)) li.setAttribute('aria-keyshortcuts', 'Enter'); else li.removeAttribute('aria-keyshortcuts'); }
+    }
+    function follow(f) {
+      const t = linkTarget(f);
+      if (!t || !nodes.get(t)) return null;
+      backStack.push({ from: f, to: t });
+      if (backStack.length > 50) backStack.shift();
+      clearBack();
+      select(t, { focus: true });
+      const li = nodes.get(t);
+      const b = el('button', 'ft-back');
+      b.type = 'button';
+      b.tabIndex = -1;
+      b.appendChild(el('span', 'ft-link-arrow', '← ')).setAttribute('aria-hidden', 'true');
+      b.appendChild(document.createTextNode('Back'));
+      b.appendChild(el('span', 'visually-hidden', ' to ' + (f.name || 'the previous field')));
+      b.title = 'Back to ' + (f.name || 'the previous field') + ' (Alt+Left)';
+      li.firstChild.appendChild(b);
+      backBtn = b;
+      li.setAttribute('aria-keyshortcuts', (linkTarget(t) ? 'Enter ' : '') + 'Alt+ArrowLeft');
+      return t;
+    }
+    function back() {
+      const e = backStack.pop();
+      clearBack();
+      if (!e || !nodes.get(e.from)) return null;
+      return select(e.from, { focus: true });
     }
 
     function setExpanded(li, on) {
@@ -204,6 +280,8 @@
     const onClick = (e) => {
       const li = itemOf(e.target);
       if (!li || !tree.contains(li)) return;
+      if (e.target.closest('.ft-link')) { follow(li._field); return; }
+      if (e.target.closest('.ft-back')) { back(); return; }
       if (e.target.closest('.ft-toggle') && li._body) {
         setExpanded(li, !isExpanded(li));
         setTabStop(li);
@@ -213,6 +291,7 @@
     };
     const onDbl = (e) => {
       const li = itemOf(e.target);
+      if (e.target.closest('.ft-link, .ft-back')) return;
       if (li && li._body && e.target.closest('.ft-row') && !e.target.closest('.ft-toggle')) setExpanded(li, !isExpanded(li));
     };
     function emitHover(f, info) {
@@ -229,6 +308,11 @@
     const onLeave = () => emitHover(null);
     const onKey = (e) => {
       const li = itemOf(e.target);
+      if (li && e.altKey && !e.ctrlKey && !e.metaKey && e.key === 'ArrowLeft' && backStack.length) {
+        e.preventDefault();
+        back();
+        return;
+      }
       if (!li || e.altKey || e.ctrlKey || e.metaKey) return;
       const k = e.key;
       let target = null;
@@ -242,12 +326,15 @@
       } else if (k === 'ArrowLeft') {
         if (li._body && isExpanded(li)) setExpanded(li, false);
         else target = itemOf(li.parentElement);
+      } else if (k === 'Enter' && linkTarget(li._field)) {
+        follow(li._field);
       } else if (k === 'Enter' || k === ' ') {
         select(li._field, { focus: true });
       } else return;
       e.preventDefault();
       if (target && tree.contains(target)) select(target._field, { focus: true });
     };
+    checkLinks();
     tree.addEventListener('click', onClick);
     tree.addEventListener('dblclick', onDbl);
     tree.addEventListener('mouseover', onOver);
@@ -259,6 +346,9 @@
       selectByOffset,
       hoverByOffset,
       selected: () => sel,
+      byId: (id) => ids.get(id) || null,
+      follow,
+      back,
       pathOf,
       rootOf,
       element: tree,
@@ -271,6 +361,8 @@
         tree.remove();
         nodes.clear();
         parents.clear();
+        ids.clear();
+        backStack.length = 0;
       },
     };
   }

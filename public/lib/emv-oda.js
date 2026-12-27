@@ -122,7 +122,7 @@
 
   // ---------- data collection ----------
   function newSession() {
-    return { aid: null, pool: {}, records: [], gpo: null, intAuth: [], genAc: [], pdolTlv: null, aipTlv: null, sdadElsewhere: [] };
+    return { aid: null, pool: {}, records: [], reads: [], aflEx: null, gpo: null, intAuth: [], genAc: [], pdolTlv: null, aipTlv: null, sdadElsewhere: [] };
   }
   function addPool(s, nodes, where) {
     eachNode(nodes, (n) => {
@@ -136,7 +136,7 @@
   function gatherTrace(exchanges) {
     const sessions = [];
     let s = newSession();
-    const touched = () => s.aid || s.records.length || Object.keys(s.pool).length;
+    const touched = () => s.aid || s.records.length || s.reads.length || Object.keys(s.pool).length;
     for (const ex of exchanges) {
       const cmd = ex.cmd;
       const r = ex.resp;
@@ -151,6 +151,8 @@
         s.aid = cmd.data && cmd.data.length ? cmd.data : null;
         s.selectEx = ex;
       }
+      // Every READ RECORD attempt, also the failed ones (6A83 ...), for the AFL links (dec-emv.js linkTrace).
+      if (cmd.ins === 0xb2) s.reads.push({ sfi: cmd.p2 >> 3, rec: cmd.p1, p2: cmd.p2, sw: hex(r.subarray(r.length - 2)), ok: okSw && data.length > 0, ex, afl: s.afl || null, aflEx: s.aflEx });
       if (!okSw || !data.length) continue;
       const nodes = tlv(data) || [];
       const where = ex;
@@ -166,11 +168,12 @@
           s.aip = nodes[0].value.subarray(0, 2);
           s.afl = nodes[0].value.subarray(2);
           s.aipTlv = tlvEncode('82', s.aip);
+          s.aflEx = ex;
         } else {
           const aip = findNode(nodes, '82');
           const afl = findNode(nodes, '94');
           if (aip) { s.aip = aip.value; s.aipTlv = aip.raw; }
-          if (afl) s.afl = afl.value;
+          if (afl) { s.afl = afl.value; s.aflEx = ex; }
           const sd = findNode(nodes, '9F4B');
           if (sd) s.sdadElsewhere.push({ ex, node: sd, kind: 'GET PROCESSING OPTIONS' });
         }

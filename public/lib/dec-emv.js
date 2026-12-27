@@ -868,6 +868,7 @@
   function decAfl(bytes) {
     if (!bytes.length || bytes.length % 4) return err('AFL length must be a non-zero multiple of 4');
     const ch = [];
+    let records = 0, odaRecords = 0;
     for (let i = 0; i < bytes.length; i += 4) {
       const sfi = bytes[i] >> 3;
       const first = bytes[i + 1]; const last = bytes[i + 2]; const oda = bytes[i + 3];
@@ -886,9 +887,24 @@
       if (last < first) problems.push('last record < first record');
       if (oda > last - first + 1) problems.push('ODA record count exceeds number of records');
       if (problems.length) { f.severity = 'error'; f.note = problems.join('; '); }
+      else {
+        // One child per record, marked (non-enumerable aflRecord) so a trace can link it to its READ RECORD.
+        for (let rec = first; rec <= last; rec++) {
+          const isOda = rec < first + oda;
+          const r = U.field('SFI ' + sfi + ' record ' + rec, null, aflOdaText(isOda));
+          Object.defineProperty(r, 'aflRecord', { value: { entry: i / 4 + 1, sfi: sfi, rec: rec, oda: isOda, first: first, last: last }, enumerable: false, configurable: true });
+          f.children.push(r);
+          records++;
+          if (isOda) odaRecords++;
+        }
+      }
       ch.push(f);
     }
-    return { value: ch.length + ' entr' + (ch.length === 1 ? 'y' : 'ies'), children: ch, note: 'EMV Book 3 10.2' };
+    return { value: aflSummary(ch.length, records, odaRecords), children: ch, note: 'EMV Book 3 10.2' };
+  }
+  function aflOdaText(isOda) { return 'used for offline data authentication: ' + (isOda ? 'yes' : 'no'); }
+  function aflSummary(entries, records, oda) {
+    return entries + ' entr' + (entries === 1 ? 'y' : 'ies') + ', ' + records + ' record' + (records === 1 ? '' : 's') + ', ' + oda + ' for ODA';
   }
 
   // DOL
@@ -2448,9 +2464,180 @@
     return odaLib;
   }
 
+  // ---------------------------------------------------------------- AFL links (trace)
+  // After a trace is decoded (dec-core.js calls linkTrace for every trace), each AFL record field gets
+  // the READ RECORD exchange that read it, and each READ RECORD gets its AFL entry, as field links
+  // ({ id, link: { to, label } }, see docs/DECODER-CONTRACT.md). Uses EmvOda.gatherTrace for the
+  // per-application sessions (SELECT ... GPO ... READ RECORD).
+  const AFL_SW = { '9000': 'OK', '6A83': 'record not found', '6A82': 'file not found', '6981': 'command incompatible with file structure', '6986': 'command not allowed' };
+  function swText(sw) { return sw + (AFL_SW[sw] ? ' ' + AFL_SW[sw] : ''); }
+  function exName(ex) { return 'exchange #' + ex.n; }
+  function cmdHead(ex) {
+    const b = ex.cmd && ex.cmd.bytes;
+    if (!b || b.length < 4) return 'READ RECORD';
+    return 'READ RECORD ' + hx(b[0]) + ' ' + hx(b[1]) + ' ' + hx(b[2]) + ' ' + hx(b[3]);
+  }
+  function exId(ex) {
+    if (ex.cmdField && !ex.cmdField.id) ex.cmdField.id = 'exchange-' + ex.n;
+    return ex.cmdField ? ex.cmdField.id : null;
+  }
+  function walkFields(list, fn) { for (const f of list || []) { if (!f || typeof f !== 'object') continue; if (fn(f) === false) return false; if (walkFields(f.children, fn) === false) return false; } }
+  function findTagField(root, tag) { let r = null; walkFields([root], (f) => { if (f.tag === tag) { r = f; return false; } }); return r; }
+  function recName(r) { return 'SFI ' + r.sfi + ' record ' + r.rec; }
+  function addChild(f, c) { if (f) f.children = (f.children || []).concat([c]); }
+
+  function linkTrace(info) {
+    const O = oda();
+    if (!O || !O.gatherTrace || !info || info.kind !== 'trace') return;
+    const sessions = O.gatherTrace(info.exchanges || []);
+    let sn = 0;
+    for (const s of sessions) {
+      // One group per GET PROCESSING OPTIONS with an AFL: the reads after it, up to the next GPO.
+      const groups = [];
+      if (s.aflEx && s.afl) groups.push({ ex: s.aflEx, afl: s.afl, reads: [] });
+      for (const rd of s.reads) {
+        if (!rd.aflEx || !rd.afl) continue;
+        let g = groups.find((x) => x.ex === rd.aflEx);
+        if (!g) { g = { ex: rd.aflEx, afl: rd.afl, reads: [] }; groups.unshift(g); }
+        g.reads.push(rd);
+      }
+      groups.sort((a, b) => a.ex.n - b.ex.n);
+      for (const g of groups) { sn++; linkSession(g, sn); }
+    }
+  }
+
+  // Find the decoded AFL field in the GPO response; if no decoder made one (a kernel module that
+  // rejects the response format), add a decode of the AFL bytes to the response.
+  function aflFieldOf(ex, afl) {
+    if (!ex.respField) return null;
+    const f = findTagField(ex.respField, '94');
+    if (f) return f;
+    const g = Object.assign(U.field('Application File Locator (AFL)', null, null, { tag: '94' }), decAfl(afl));
+    g.note = 'AFL ' + U.hex(afl) + ' from the GET PROCESSING OPTIONS response, decoded for the links to READ RECORD. ' + (g.note || '');
+    addChild(ex.respField, g);
+    return g;
+  }
+
+  function linkSession(g, sn) {
+    const afl = g.afl;
+    if (!afl.length || afl.length % 4) return; // decAfl already reports an invalid AFL
+    const aflField = aflFieldOf(g.ex, afl);
+    if (aflField && !aflField.id) aflField.id = 'afl-' + sn;
+    // AFL records in AFL order, with their decoded fields when the AFL field was decoded by decAfl.
+    const recs = [];
+    const entries = [];
+    if (afl.length % 4 === 0) {
+      for (let i = 0; i < afl.length; i += 4) {
+        const e = { entry: i / 4 + 1, sfi: afl[i] >> 3, first: afl[i + 1], last: afl[i + 2], oda: afl[i + 3] };
+        entries.push(e);
+        for (let rec = e.first; rec <= e.last && e.first > 0; rec++) {
+          recs.push({ entry: e.entry, sfi: e.sfi, rec: rec, oda: rec < e.first + e.oda, e: e, reads: [], pos: recs.length, field: null });
+        }
+      }
+    }
+    if (aflField) {
+      walkFields(aflField.children, (f) => {
+        const m = f.aflRecord;
+        if (!m) return;
+        const r = recs.find((x) => x.entry === m.entry && x.rec === m.rec && !x.field);
+        if (r) r.field = f;
+      });
+    }
+    for (const r of recs) {
+      if (!r.field) continue;
+      r.field.id = 'afl-' + sn + '-e' + r.entry + '-r' + r.rec;
+    }
+    // Reads, in trace order (only SFI reads: P2 = SFI << 3 | 4).
+    const extra = [];
+    let maxPos = -1;
+    for (const rd of g.reads) {
+      if ((rd.p2 & 7) !== 4) continue;
+      const r = recs.find((x) => x.sfi === rd.sfi && x.rec === rd.rec);
+      exId(rd.ex);
+      const cmdF = U.field('AFL', null, null);
+      const sw = swText(rd.sw);
+      if (r) {
+        const first = !r.reads.length;
+        r.reads.push(rd);
+        const e = r.e;
+        cmdF.value = 'entry ' + e.entry + ' (SFI ' + e.sfi + ', record' + (e.last !== e.first ? 's ' + e.first + '–' + e.last : ' ' + e.first) + '), record ' + r.rec +
+          (r.oda ? ' is for offline data authentication' : ' is not for offline data authentication');
+        const notes = ['Card answered ' + sw + '.'];
+        if (!rd.ok) {
+          cmdF.severity = 'warn';
+          notes.push('The AFL lists this record but the card did not return it: the terminal terminates the transaction when a record in the AFL cannot be read (EMV Book 3 10.2).');
+        }
+        if (!first) notes.push('Read again (first read in ' + exName(r.reads[0].ex) + ').');
+        else if (r.pos < maxPos) notes.push('Read out of AFL order: the AFL lists this record before records already read. Terminals normally read the records in AFL order; the static data for offline data authentication is concatenated in AFL order regardless (EMV Book 3 10.3).');
+        if (first) maxPos = Math.max(maxPos, r.pos);
+        cmdF.note = notes.join(' ');
+        if (r.field) cmdF.link = { to: r.field.id, label: '→ AFL entry ' + e.entry + ' record ' + r.rec };
+      } else {
+        cmdF.value = 'not listed in the AFL';
+        cmdF.note = 'Card answered ' + sw + '. The AFL from GET PROCESSING OPTIONS does not list SFI ' + rd.sfi + ' record ' + rd.rec + ' (EMV Book 3 10.2).';
+        let x = extra.find((y) => y.sfi === rd.sfi && y.rec === rd.rec);
+        if (!x) { x = { sfi: rd.sfi, rec: rd.rec, reads: [] }; extra.push(x); }
+        x.reads.push(rd);
+        if (aflField) cmdF.link = { to: 'afl-' + sn + '-x-' + rd.sfi + '-' + rd.rec, label: '→ AFL (not listed)' };
+      }
+      addChild(rd.ex.cmdField, cmdF);
+      if (rd.ex.respField) addChild(rd.ex.respField, Object.assign({}, cmdF, cmdF.link ? { link: Object.assign({}, cmdF.link) } : {}));
+    }
+    if (!aflField) return;
+    // AFL record fields: read in which exchange.
+    const missing = [];
+    for (const r of recs) {
+      if (!r.field) continue;
+      const odaText = aflOdaText(r.oda);
+      const ok = r.reads.find((x) => x.ok);
+      const shown = ok || r.reads[0];
+      if (shown) {
+        r.field.value = odaText + ' — ' + (ok ? 'read' : 'requested') + ' in ' + exName(shown.ex) + ' (' + cmdHead(shown.ex) + ', ' + swText(shown.sw) + ')';
+        const others = r.reads.filter((x) => x !== shown).map((x) => exName(x.ex) + ' (' + x.sw + ')');
+        if (others.length) r.field.note = 'Also read in ' + others.join(', ') + '.';
+        if (!ok) { r.field.severity = 'warn'; r.field.note = (r.field.note ? r.field.note + ' ' : '') + 'The card did not return this record.'; missing.push(recName(r)); }
+        const id = exId(shown.ex);
+        if (id) r.field.link = { to: id, label: '→ ' + exName(shown.ex) };
+      } else {
+        r.field.value = odaText + ' — not read in this trace';
+        r.field.severity = 'warn';
+        r.field.note = 'Every record in the AFL is read with READ RECORD (EMV Book 3 10.2)' + (r.oda ? '; this one is also needed for offline data authentication.' : '.');
+        missing.push(recName(r));
+      }
+    }
+    const read = recs.length - missing.length;
+    const odaCount = recs.filter((r) => r.oda).length;
+    let value = aflSummary(entries.length, recs.length, odaCount) + '; ' + read + ' of ' + recs.length + ' read';
+    if (missing.length) value += ', missing: ' + missing.join(', ');
+    if (extra.length) {
+      value += '; read but not in the AFL: ' + extra.map((x) => {
+        const okRead = x.reads.find((y) => y.ok);
+        return recName(x) + (okRead ? '' : ' (' + x.reads[0].sw + ')');
+      }).join(', ');
+    }
+    aflField.value = value;
+    if (missing.length && aflField.severity !== 'error') aflField.severity = 'warn';
+    if (extra.length) {
+      const g = U.field('Records read but not listed in the AFL', null, String(extra.length), {
+        note: 'READ RECORD commands in this application for records the AFL does not list (for example a transaction log or proprietary data).',
+        children: extra.map((x) => {
+          const rd = x.reads.find((y) => y.ok) || x.reads[0];
+          const f = U.field(recName(x), null, (rd.ok ? 'read' : 'requested') + ' in ' + exName(rd.ex) + ' (' + cmdHead(rd.ex) + ', ' + swText(rd.sw) + ')');
+          f.id = 'afl-' + sn + '-x-' + x.sfi + '-' + x.rec;
+          const id = exId(rd.ex);
+          if (id) f.link = { to: id, label: '→ ' + exName(rd.ex) };
+          if (x.reads.length > 1) f.note = 'Also read in ' + x.reads.filter((y) => y !== rd).map((y) => exName(y.ex)).join(', ') + '.';
+          return f;
+        }),
+      });
+      addChild(aflField, g);
+    }
+  }
+
   return {
     id: 'emv',
     annotate: function (info, opts) { const O = oda(); return O ? O.annotate(info, opts) : null; },
+    linkTrace: linkTrace,
     tags: TAGS,
     commands: COMMANDS,
     statusWords: {
