@@ -733,6 +733,46 @@
     return { value: (type === 0 && has(K, short) ? K[short] : TYPES[type] + ' ' + short), children: ch, note: 'EMV Contactless Book B 3.3.2' };
   }
 
+  // Directory entry (61, PPSE / PSE record): the elements that application selection uses.
+  // Returns null when the value is not TLV. Used by the 61 decoder and the trace links (linkDirectories).
+  function dirEntryInfo(bytes) {
+    let nodes;
+    try { nodes = Codec.decodeTlv(bytes, { strict: true }); } catch (e) { return null; }
+    const get = (t) => { const n = nodes.find((x) => x.tag === t); return n ? Codec.hexToBytes(n.value || '') : null; };
+    const aid = get('4F'); const ddf = get('9D'); const label = get('50'); const prio = get('87');
+    const kid = get('9F2A'); const ext = get('9F29'); const pref = get('9F12');
+    return {
+      aid: aid ? U.hex(aid) : null,
+      ddf: ddf ? U.hex(ddf) : null,
+      label: label ? U.ascii(label) : null,
+      pref: pref ? U.ascii(pref) : null,
+      prio: prio && prio.length === 1 ? prio[0] & 0x0F : null,
+      confirm: !!(prio && prio.length === 1 && prio[0] & 0x80),
+      kernel: kid && kid.length && kid.length !== 2 ? decKernelId(kid).value : kid ? U.hex(kid) : null,
+      ext: ext ? U.hex(ext) : null,
+    };
+  }
+  function dirEntryText(e) {
+    const parts = [];
+    if (e.aid) { const m = aidName(e.aid); parts.push(e.aid + (m ? ' (' + m.name + ')' : '')); }
+    else if (e.ddf) parts.push('DDF ' + e.ddf);
+    else parts.push('no ADF Name (4F)');
+    if (e.label != null) parts.push('"' + e.label + '"');
+    if (e.pref != null) parts.push('preferred name "' + e.pref + '"');
+    parts.push(e.prio ? 'priority ' + e.prio : 'no priority');
+    if (e.confirm) parts.push('cardholder confirmation required');
+    if (e.kernel) parts.push(e.kernel);
+    if (e.ext) parts.push('extended selection ' + e.ext);
+    return parts.join(', ');
+  }
+  function decDirEntry(bytes) {
+    const e = dirEntryInfo(bytes);
+    if (!e) return null; // the core shows the TLV error
+    const out = { value: dirEntryText(e), note: 'Directory entry: EMV Book 1 12.2.3 (PSE), EMV Contactless Book B 3.3 (PPSE)' };
+    if (!e.aid && !e.ddf) { out.severity = 'warn'; out.note = 'A directory entry carries the ADF Name (4F), or the DDF Name (9D) in a PSE. ' + out.note; }
+    return out;
+  }
+
   function currencyText(d) {
     const c = d.length === 4 ? d.slice(1) : d;
     return has(CURRENCIES, c) ? c + ' ' + CURRENCIES[c][0] + ' (' + CURRENCIES[c][1] + ')' : c + ' (unknown ISO 4217 code)';
@@ -1778,7 +1818,7 @@
 
   const TAGS = {
     // Templates
-    '61': T('Application Template', 'b', B1, null, TPL),
+    '61': T('Application Template', 'b', B1, decDirEntry, TPL),
     '6F': T('File Control Information (FCI) Template', 'b', B1, null, TPL),
     '70': T('READ RECORD Response Message Template', 'b', B3, null, TPL),
     '71': T('Issuer Script Template 1', 'b', B3, null, TPL),
@@ -2487,8 +2527,10 @@
   function addChild(f, c) { if (f) f.children = (f.children || []).concat([c]); }
 
   function linkTrace(info) {
+    if (!info || info.kind !== 'trace') return;
+    linkDirectories(info.exchanges || []);
     const O = oda();
-    if (!O || !O.gatherTrace || !info || info.kind !== 'trace') return;
+    if (!O || !O.gatherTrace) return;
     const sessions = O.gatherTrace(info.exchanges || []);
     let sn = 0;
     for (const s of sessions) {
@@ -2631,6 +2673,254 @@
         }),
       });
       addChild(aflField, g);
+    }
+  }
+
+  // ---------------------------------------------------------------- PPSE / PSE directory links (trace)
+  // SELECT PPSE ('2PAY.SYS.DDF01') responses and the PSE records (SELECT '1PAY.SYS.DDF01', then READ
+  // RECORD of the directory SFI from tag 88) list the applications (61 entries). Each entry gets the
+  // SELECT by AID exchanges that selected it, each SELECT by AID the entry it matches, and the
+  // directory a summary. Ids: ppse-D / pse-D on the directory (D counts the successful SELECT PPSE / PSE),
+  // ppse-D-eK / pse-D-eK on entry K.
+  const PPSE_HEX = '325041592E5359532E4444463031';
+  const PSE_HEX = '315041592E5359532E4444463031';
+  const SEL_SW = {
+    '9000': 'OK', '6A82': 'file or application not found', '6283': 'selected file deactivated (application blocked)',
+    '6A81': 'function not supported (card blocked)', '6A86': 'incorrect P1-P2', '6D00': 'INS not supported', '6E00': 'CLA not supported',
+    '6A83': 'record not found',
+  };
+  function selSwText(sw) { return sw ? sw + (SEL_SW[sw] ? ' ' + SEL_SW[sw] : /^61/.test(sw) ? ' (more data, GET RESPONSE)' : '') : 'no response'; }
+  function swOf(r) { return r && r.length >= 2 ? hx(r[r.length - 2]) + hx(r[r.length - 1]) : null; }
+  function dataOf(r) { return r && r.length > 2 ? r.subarray(0, r.length - 2) : null; }
+  function apduHead(ex, name) {
+    const b = ex.cmd && ex.cmd.bytes;
+    return b && b.length >= 4 ? name + ' ' + hx(b[0]) + ' ' + hx(b[1]) + ' ' + hx(b[2]) + ' ' + hx(b[3]) : name;
+  }
+  function tlvNodes(bytes) { if (!bytes || !bytes.length) return []; try { return Codec.decodeTlv(bytes); } catch (e) { return []; } }
+  function findNodeHex(nodes, tag) {
+    for (const n of nodes || []) {
+      if (n.tag === tag) return n.value;
+      const r = findNodeHex(n.children, tag);
+      if (r != null) return r;
+    }
+    return null;
+  }
+  function tagFields(root, tag) { const r = []; walkFields(root ? [root] : [], (f) => { if (f.tag === tag) r.push(f); }); return r; }
+  function entryInfoOf(f) {
+    let e = null;
+    if (typeof f.hex === 'string' && f.hex && /^[0-9A-Fa-f]*$/.test(f.hex) && f.hex.length % 2 === 0) e = dirEntryInfo(Codec.hexToBytes(f.hex));
+    if (e) return e;
+    // No parsable value: take the decoded children.
+    const kid = (t) => (f.children || []).find((c) => c && c.tag === t);
+    const h = (t) => { const c = kid(t); return c && typeof c.hex === 'string' ? c.hex.toUpperCase() : null; };
+    const p = h('87');
+    return { aid: h('4F'), ddf: h('9D'), label: h('50') ? U.ascii(Codec.hexToBytes(h('50'))) : null, pref: null,
+      prio: p && p.length === 2 ? parseInt(p, 16) & 0x0F : null, confirm: !!(p && parseInt(p, 16) & 0x80), kernel: null, ext: h('9F29') };
+  }
+  function selShort(sel) {
+    return apduHead(sel.ex, 'SELECT') + ', ' + selSwText(sel.sw) + (sel.fin !== sel.ex ? ' via GET RESPONSE in ' + exName(sel.fin) : '');
+  }
+
+  function linkDirectories(exchanges) {
+    // Pass 1: SELECT by name (a GET RESPONSE continuation has the SELECT as its cmd) and READ RECORD, in order.
+    const events = [];
+    const byCmd = new Map();
+    for (const ex of exchanges) {
+      const c = ex.cmd;
+      if (!c) continue;
+      if (c.ins === 0xa4 && c.p1 === 0x04 && c.data && c.data.length) {
+        let s = byCmd.get(c);
+        if (!s) { s = { ex: ex, fin: ex, name: U.hex(c.data), next: (c.p2 & 0x03) === 0x02 }; byCmd.set(c, s); events.push({ sel: s }); }
+        else s.fin = ex;
+        s.sw = swOf(ex.resp);
+        s.ok = s.sw === '9000';
+      } else if (c.ins === 0xb2) events.push({ rr: ex });
+    }
+    const cnt = { PPSE: 0, PSE: 0 };
+    let cur = null;
+    const dirs = [];
+    for (const ev of events) {
+      if (ev.rr) {
+        if (cur && cur.kind === 'PSE' && !cur.failed && !cur.closed && cur.sfi) {
+          const ex = ev.rr;
+          const c = ex.cmd;
+          if ((c.p2 & 7) === 4 && c.p2 >> 3 === cur.sfi) readPseRecord(cur, ex);
+        }
+        continue;
+      }
+      const s = ev.sel;
+      if (s.name === PPSE_HEX || s.name === PSE_HEX) {
+        const kind = s.name === PPSE_HEX ? 'PPSE' : 'PSE';
+        const d = { kind: kind, sel: s, k: s.ok ? ++cnt[kind] : 0, entries: [], records: [], sfi: null, failed: !s.ok, field: null, sels: [], closed: false };
+        d.id = kind.toLowerCase() + '-' + d.k;
+        dirs.push(d);
+        cur = d;
+        if (!s.ok) continue;
+        const respField = s.fin.respField;
+        if (kind === 'PPSE') {
+          const fs = tagFields(respField, '61');
+          fs.forEach((f) => addEntry(d, f, s.fin, null));
+          d.field = findTagField(respField, 'BF0C');
+          if (!d.field && respField) {
+            d.field = U.field('PPSE directory', null, null);
+            addChild(respField, d.field);
+          }
+        } else {
+          const sfi = findNodeHex(tlvNodes(dataOf(s.fin.resp)), '88');
+          d.sfi = sfi && sfi.length === 2 ? parseInt(sfi, 16) & 0x1F : null;
+          if (respField) {
+            d.field = U.field('PSE directory', null, null);
+            addChild(respField, d.field);
+          }
+        }
+        if (d.field) d.field.id = d.id;
+        continue;
+      }
+      // SELECT by AID: match against the latest directory.
+      if (!cur) continue;
+      if (cur.kind === 'PSE') cur.closed = true; // records read after an application SELECT are application data
+      linkSelect(cur, s);
+    }
+    for (const d of dirs) if (!d.failed) finishDirectory(d);
+  }
+
+  function addEntry(d, f, ex, rec) {
+    const k = d.entries.length + 1;
+    const e = { k: k, field: f, info: entryInfoOf(f), ex: ex, rec: rec, sels: [] };
+    d.entries.push(e);
+    f.id = d.id + '-e' + k;
+    f.value = 'Entry ' + k + ': ' + dirEntryText(e.info);
+    return e;
+  }
+
+  function readPseRecord(d, ex) {
+    const sw = swOf(ex.resp);
+    const r = { rec: ex.cmd.p1, ex: ex, sw: sw, entries: [] };
+    d.records.push(r);
+    if (sw === '9000' && ex.respField) {
+      for (const f of tagFields(ex.respField, '61')) r.entries.push(addEntry(d, f, ex, r.rec));
+    }
+    const ok = sw === '9000';
+    const f = U.field('PSE directory', null, ok ? 'record ' + r.rec + ' of the directory (SFI ' + d.sfi + '): ' + r.entries.length + ' entr' + (r.entries.length === 1 ? 'y' : 'ies') + (r.entries.length ? ' (' + r.entries.map((e) => 'entry ' + e.k).join(', ') + ')' : '')
+      : 'record ' + r.rec + ' of the directory (SFI ' + d.sfi + '): ' + selSwText(sw), {
+      note: sw === '6A83' ? 'Record not found: the end of the directory; the terminal stops reading the PSE records (EMV Book 1 12.3.2).' : 'The PSE from ' + exName(d.sel.ex) + ' names SFI ' + d.sfi + ' (88) for its directory records (EMV Book 1 12.3.2).',
+      link: { to: d.id, label: '→ PSE directory' },
+    });
+    exId(ex);
+    addChild(ex.cmdField, f);
+    if (ex.respField) addChild(ex.respField, Object.assign({}, f, { link: Object.assign({}, f.link) }));
+  }
+
+  function linkSelect(d, s) {
+    const name = s.name;
+    let df = null;
+    if (s.ok) df = findNodeHex(tlvNodes(dataOf(s.fin.resp)), '84');
+    if (df) df = df.toUpperCase();
+    const cands = d.entries.filter((e) => e.info.aid);
+    let m = null;
+    let how = null;
+    let exhausted = null;
+    const exact = cands.filter((e) => e.info.aid === name);
+    const ext = cands.filter((e) => e.info.ext && e.info.aid + e.info.ext === name);
+    const partial = cands.filter((e) => e.info.aid.length > name.length && e.info.aid.indexOf(name) === 0);
+    if (exact.length) { m = exact[0]; how = 'exact'; }
+    else if (ext.length) { m = ext[0]; how = 'ext'; }
+    else if (partial.length) {
+      how = 'partial';
+      m = (df && partial.find((e) => e.info.aid === df)) || null;
+      if (!m && s.next) {
+        // SELECT NEXT: an entry with this name that the earlier selections (since the last first-occurrence
+        // SELECT of the name) did not return. The card's order is its own.
+        let i = d.sels.length - 1;
+        while (i >= 0 && !(d.sels[i].s.name === name && !d.sels[i].s.next)) i--;
+        const done = d.sels.slice(Math.max(i, 0)).filter((x) => x.s.name === name && x.e).map((x) => x.e);
+        m = partial.find((e) => done.indexOf(e) < 0) || null;
+        if (!m) exhausted = done;
+      }
+      if (!m && !s.next) m = partial[0];
+    }
+    d.sels.push({ s: s, e: m, how: how, exhausted: !!exhausted });
+    if (m) m.sels.push({ s: s, how: how });
+    exId(s.ex);
+    const where = d.kind + ' in ' + exName(d.sel.ex);
+    const notes = ['Card answered ' + selSwText(s.sw) + '.'];
+    if (s.next) notes.push('SELECT NEXT (P2 = 02): the card returns the next application whose name starts with the selected name (EMV Book 1 12.3.3).');
+    let f;
+    if (d.failed) {
+      f = U.field('Directory entry', null, 'no directory: SELECT ' + d.kind + ' in ' + exName(d.sel.ex) + ' failed (' + selSwText(d.sel.sw) + ')', {
+        note: notes.concat(['Without a ' + d.kind + ' the terminal selects from its own list of AIDs (' + (d.kind === 'PSE' ? 'EMV Book 1 12.3.3' : 'contactless: EMV Contactless Book B 3.3.3, or a contact fallback') + ').']).join(' '),
+        link: { to: exId(d.sel.ex), label: '→ ' + exName(d.sel.ex) },
+      });
+    } else if (m) {
+      const kind = how === 'exact' ? '' : how === 'ext' ? ' (ADF Name + Extended Selection ' + m.info.ext + ')' : ' (partial name: the entry\'s AID ' + m.info.aid + ' starts with the selected name)';
+      f = U.field('Directory entry', null, 'entry ' + m.k + ' of the ' + where + kind + ': ' + dirEntryText(m.info), {
+        link: { to: m.field.id, label: '→ ' + d.kind + ' entry ' + m.k },
+      });
+      if (how === 'ext') notes.push('Entry Point appends the Extended Selection (9F29) to the ADF Name when the kernel supports it (EMV Contactless Book B 3.3.2.5).');
+      if (df && df !== m.info.aid && how !== 'ext') { f.severity = 'warn'; notes.push('The card returned DF Name ' + df + ' (84), not the entry\'s ADF Name.'); }
+      f.note = notes.join(' ');
+    } else if (exhausted) {
+      f = U.field('Directory entry', null, 'no further entry: the ' + d.kind + ' entries starting with ' + name + ' were already returned (' + exhausted.map((e) => 'entry ' + e.k).join(', ') + ')', {
+        note: notes.concat([s.ok ? 'The card returned another application than the ' + d.kind + ' lists.' : 'The card answers 6A82 when no further application matches: the end of the partial-name loop.']).join(' '),
+      });
+      if (!s.ok) delete f.severity; else f.severity = 'warn';
+      if (d.field) f.link = { to: d.id, label: '→ ' + d.kind + ' directory' };
+    } else {
+      f = U.field('Directory entry', null, 'not listed in the ' + where, {
+        note: notes.concat([
+          d.kind === 'PPSE' ? 'The AID is not in the PPSE: a selection from the terminal\'s own list (Entry Point builds the candidate list from the PPSE only, EMV Contactless Book B 3.3).'
+            : 'The AID is not in the PSE directory: a selection from the terminal\'s list of AIDs (EMV Book 1 12.3.3).']).join(' '),
+      });
+      if (d.field) f.link = { to: d.id, label: '→ ' + d.kind + ' directory' };
+    }
+    addChild(s.ex.cmdField, f);
+    if (s.fin.respField) addChild(s.fin.respField, Object.assign({}, f, f.link ? { link: Object.assign({}, f.link) } : {}));
+  }
+
+  function finishDirectory(d) {
+    const selected = [];
+    const failed = [];
+    const notSel = [];
+    for (const e of d.entries) {
+      const ok = e.sels.find((x) => x.s.ok);
+      const shown = ok || e.sels[0];
+      const g = U.field('Selection', null, null);
+      if (shown) {
+        g.value = (ok ? 'selected' : 'SELECT failed') + ' in ' + exName(shown.s.ex) + ' (' + selShort(shown.s) + ')' + (shown.how === 'partial' ? ', by partial name ' + shown.s.name : shown.how === 'ext' ? ', with Extended Selection' : '');
+        g.link = { to: exId(shown.s.ex), label: '→ ' + exName(shown.s.ex) };
+        const others = e.sels.filter((x) => x !== shown).map((x) => exName(x.s.ex) + ' (' + (x.s.sw || 'no response') + ')');
+        if (others.length) g.note = 'Also selected in ' + others.join(', ') + '.';
+        if (ok) selected.push(e); else { g.severity = 'warn'; failed.push(e); }
+      } else {
+        g.value = 'not selected in this trace';
+        notSel.push(e);
+      }
+      if (e.rec != null) g.note = ((g.note ? g.note + ' ' : '') + 'Listed in PSE record ' + e.rec + ' (' + exName(e.ex) + ').');
+      addChild(e.field, g);
+    }
+    const n = d.entries.length;
+    const ent = (list) => list.map((e) => 'entry ' + e.k + (e.info.aid ? ' (' + e.info.aid + ')' : '')).join(', ');
+    let v = n + ' entr' + (n === 1 ? 'y' : 'ies');
+    if (d.kind === 'PSE') v += ' in ' + d.records.filter((r) => r.sw === '9000').length + ' record' + (d.records.filter((r) => r.sw === '9000').length === 1 ? '' : 's') + (d.sfi ? ' of SFI ' + d.sfi : '');
+    if (selected.length) v += '; selected: ' + ent(selected);
+    if (failed.length) v += '; SELECT failed: ' + failed.map((e) => 'entry ' + e.k + ' (' + e.sels[0].s.sw + ')').join(', ');
+    if (notSel.length) v += '; not selected: ' + notSel.map((e) => e.k).join(', ');
+    const byPrio = d.entries.filter((e) => e.info.aid).slice().sort((a, b) => (a.info.prio || 16) - (b.info.prio || 16) || a.k - b.k);
+    if (byPrio.length > 1) v += '; candidates by priority: ' + byPrio.map((e) => 'entry ' + e.k + ' (' + (e.info.prio ? 'priority ' + e.info.prio : 'no priority') + (e.info.confirm ? ', confirmation' : '') + ')').join(', ');
+    const unlisted = d.sels.filter((x) => !x.e && !x.exhausted);
+    if (unlisted.length) v += '; selected but not listed: ' + unlisted.map((x) => x.s.name + ' (' + exName(x.s.ex) + ')').join(', ');
+    if (!d.field) return;
+    d.field.value = v;
+    const notes = [d.kind === 'PPSE'
+      ? 'Entry Point builds the candidate list from the PPSE entries whose AID and kernel the terminal supports, and selects the highest priority (EMV Contactless Book B 3.3).'
+      : 'The terminal reads the directory records of the PSE (SFI from 88) until record not found, and builds the candidate list from the entries whose AID it supports, in priority order (EMV Book 1 12.3.2).'];
+    if (d.kind === 'PSE' && !d.sfi) notes.push('No SFI (88) in the PSE FCI.');
+    d.field.note = notes.join(' ') + (d.field.note ? ' ' + d.field.note : '');
+    if (d.kind === 'PSE') {
+      // The PSE entries are in other exchanges: list them here, linked.
+      d.field.children = (d.field.children || []).concat(d.entries.map((e) => U.field('Entry ' + e.k, null, dirEntryText(e.info) + ' — record ' + e.rec + ' in ' + exName(e.ex), {
+        link: { to: e.field.id, label: '→ PSE entry ' + e.k },
+      })));
     }
   }
 

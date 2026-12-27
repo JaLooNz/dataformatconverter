@@ -158,6 +158,11 @@
   let blocks = []; // [{ label, bytes, error? }]
   let cur = -1;
   let tree = null;
+  // Outline panel beside the tree, with the tree's context menu (lib/outline.js)
+  const outline = typeof Outline !== 'undefined' && typeof OutlineModel !== 'undefined' ? Outline.forFieldTree({
+    host: els.view, id: 'asn1Outline', label: 'ASN.1 outline', treeContainer: els.tree, getTree: () => tree,
+    status: (m, e) => { const p = window.AppPanels; if (p && typeof p.status === 'function') p.status(m, e); },
+  }) : null;
   let hv = null;
   let bytes = new Uint8Array(0);
   let selLine = '';
@@ -264,6 +269,7 @@
   function clearOutput() {
     if (tree) tree.destroy();
     tree = null;
+    if (outline) outline.clear();
     els.tree.textContent = '';
     els.summary.textContent = '';
     els.issues.textContent = '';
@@ -329,6 +335,7 @@
     els.cap.textContent = plural(bytes.length, 'byte') + (res.kind !== 'unknown' ? ' — ' + res.title : '');
     selLine = 'Hover a byte to see its element; click an element or a byte to select it.';
     tree = FieldTree.render(els.tree, res.fields, { openDepth: 4, label: 'ASN.1 elements', onSelect: onTreeSelect, onHover: onTreeHover });
+    if (outline) outline.setNodes(OutlineModel.fromFields(res.fields, { depth: 6 }));
     setLine(selLine);
   }
 

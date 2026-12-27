@@ -26,7 +26,7 @@
   const TLV_BIN_MIN = 8;
 
   const TAB_TITLES = {
-    hexeditor: 'Hex editor', structure: 'Structure', tlv: 'TLV', apdu: 'APDU / Card', asn1: 'ASN.1', json: 'JSON', convert: 'Convert',
+    hexeditor: 'Hex editor', structure: 'Structure', tlv: 'TLV', apdu: 'APDU / Card', asn1: 'ASN.1', json: 'JSON / XML', convert: 'Convert',
     compareA: 'Compare A', compareB: 'Compare B', text: 'Text', archive: 'Archive',
   };
   const CHOOSER_ORDER = ['hexeditor', 'archive', 'structure', 'tlv', 'apdu', 'asn1', 'json', 'convert', 'compareA', 'compareB', 'text'];
@@ -58,6 +58,7 @@
     return bad > n / 100 ? null : s;
   }
 
+  const XML_NAME_RE = /\.(xml|xsd|xsl|xslt|svg|plist|wsdl|rss|atom|xhtml|xaml|kml|gpx|csproj|pom)$/i;
   const PEM_RE = /-----BEGIN ([A-Z0-9 #-]+)-----([\s\S]*?)-----END \1-----/;
 
   // Strict BER-TLV: everything parses, no padding skipped, something constructed or several objects.
@@ -84,7 +85,8 @@
   //   env: { name, Codec, looksLikeTrace(text), structureDetect(u8, { filename }) -> [{ id, title, confidence, reason }],
   //          asn1: { looksLikeDer(u8) } | null (only when the ASN.1 tab can load data),
   //          iso8583: { looksLike(u8), mode } | null,
-  //          archive: { sniff(u8) -> 'zip' | '7z' | 'tar' | 'gzip' | null } | null (only when the Archive tab can load data) }
+  //          archive: { sniff(u8) -> 'zip' | '7z' | 'tar' | 'gzip' | null } | null (only when the Archive tab can load data),
+  //          xml: { validate(text) } | null (XmlText, lib/xml.js) }
   // Returns { tab, reason, text (string | null), apduText?, apduMode?, tlvText?, tlvFormat? }.
   function route(u8, env) {
     const e = env || {};
@@ -98,6 +100,16 @@
     // 1. JSON (objects and arrays only: a bare number or word is also plain text)
     if (trimmed && (trimmed[0] === '{' || trimmed[0] === '[')) {
       try { JSON.parse(trimmed); return out('json', 'the text is valid JSON'); } catch (err) { /* not JSON */ }
+    }
+    // 1b. XML (the JSON / XML tab): well-formed XML, or any text in a file named *.xml
+    if (trimmed && /^<[?!A-Za-z_:]/.test(trimmed)) {
+      const named = XML_NAME_RE.test(e.name || '');
+      const X = e.xml && typeof e.xml.validate === 'function' ? e.xml : null;
+      let err = null;
+      if (X) { try { X.validate(trimmed); } catch (ex) { err = ex; } }
+      if (X && !err) return out('json', 'the text is well-formed XML');
+      if (named) return out('json', 'it is an XML file' + (err ? ' (not well-formed: ' + err.message + ')' : ''));
+      if (!X && /^<\?xml[\s?]/.test(trimmed)) return out('json', 'the text starts with an XML declaration');
     }
     // 2. APDU trace
     if (trimmed && trace(trimmed)) return out('apdu', 'the text looks like an APDU trace (> command / < response lines)', { apduText: trimmed, apduMode: 'trace' });
@@ -201,6 +213,7 @@
         asn1: asn1Env(),
         iso8583: iso8583Env(),
         archive: archiveEnv(),
+        xml: win.XmlText && typeof win.XmlText.validate === 'function' ? win.XmlText : null,
       };
     }
 

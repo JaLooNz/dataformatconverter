@@ -574,6 +574,24 @@
     }
   }
 
+  // Tokens of scanJson with their source offset `o` (UTF-16 index of the token's first character),
+  // for views that map JSON values back to the text (the JSON / XML tab tree). Throws like validateJson.
+  function jsonTokens(str) {
+    str = String(str);
+    const tokens = scanJson(str, false).tokens;
+    let i = 0;
+    for (const t of tokens) {
+      for (;;) {
+        const w = str.charCodeAt(i);
+        if (w === 0x20 || w === 0x0a || w === 0x0d || w === 0x09) i++;
+        else break;
+      }
+      t.o = i;
+      i += t.s.length;
+    }
+    return tokens;
+  }
+
   // Lossless JSON tree for encoders (CBOR, MessagePack): numbers keep their source
   // text. Nodes: { t: 'num', s } | { t: 'str', v } | { t: 'lit', v } |
   // { t: 'arr', items } | { t: 'obj', entries: [[key, node]] }. Duplicate keys keep
@@ -1225,7 +1243,7 @@
     base64ToBytes, bytesToBase64, base64UrlToBytes, bytesToBase64Url,
     base32ToBytes, bytesToBase32, percentEncode, percentDecode,
     textToBytes, bytesToText, isValidUtf8,
-    formatJson, minifyJson, analyzeJson, validateJson, parseJsonTree,
+    formatJson, minifyJson, analyzeJson, validateJson, parseJsonTree, jsonTokens, jsonNumberLosesPrecision: numberLosesPrecision,
     detectFormat, detectCandidates, toBytes, decodeInput, decodeBytes, textToBinary, encodeText, encodeStructured, compress, compressSync,
     CONTAINER_FORMATS, FORMAT_LABELS,
     decodeTlv, encodeTlv, encodeLength, tlvToEncodable,

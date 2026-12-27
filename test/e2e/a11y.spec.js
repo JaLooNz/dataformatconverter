@@ -18,6 +18,9 @@ const FILL = {
     await page.selectOption('#apduExample', { index: 1 });
     await expect(page.locator('#apduOut [role=treeitem]').first()).toBeVisible();
     await page.locator('#apduOut [role=treeitem][aria-level="2"]').first().locator('> .ft-row').click();
+    // the outline beside the tree, with a chosen item and its badges
+    await page.locator('#apduOutline [role=treeitem][aria-level="2"]').first().locator(':scope > .ol-row').click();
+    await expect(page.locator('#apduOutline [role=treeitem][aria-selected="true"]')).toHaveCount(1);
   },
   async tlv(page) {
     await page.fill('#tlvInput', '6F1A840E315041592E5359532E4444463031A5088801025F2D02656E');
@@ -114,7 +117,17 @@ const FILL = {
     await page.click('#capkImportCheck');
     await expect(page.locator('#capkPreviewList li')).toHaveCount(2);
   },
-  async json(page) { await page.fill('#jsonText', '{"a":1,}'); await page.click('#jsonFormat'); await expect(page.locator('#jsonError')).not.toBeEmpty(); },
+  async json(page) {
+    // an XML tree with a selected item and badges, then an invalid JSON error (the tree shows a message)
+    await page.fill('#jsonText', '<!DOCTYPE r><r a="1"><k>v</k><!-- c --></r>');
+    await page.click('#jsonFormat');
+    await page.locator('#jsonOutline [role=treeitem]').nth(2).locator(':scope > .ol-row').click();
+    await expect(page.locator('#jsonOutline [role=treeitem][aria-selected="true"]')).toHaveCount(1);
+    await page.fill('#jsonText', '{"a":1,"a":12345678901234567890,}');
+    await page.click('#jsonFormat');
+    await expect(page.locator('#jsonError')).not.toBeEmpty();
+    await expect(page.locator('#jsonOutline .ol-msg')).toBeVisible();
+  },
 };
 
 function summarize(violations) {

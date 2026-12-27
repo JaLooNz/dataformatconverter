@@ -105,7 +105,7 @@
 
   function setErr(msg) { els.arErr.textContent = msg || ''; }
 
-  function openBytes(u8, name, nested) {
+  function openBytes(u8, name, nested, fromIndex) {
     setErr('');
     let arc;
     try {
@@ -115,7 +115,7 @@
       return false;
     }
     if (!nested) stack = [];
-    stack.push({ name: name || 'archive', arc, check: new Map() });
+    stack.push({ name: name || 'archive', arc, check: new Map(), from: nested ? fromIndex : null });
     els.arFilter.value = '';
     render();
     return true;
@@ -210,8 +210,10 @@
     for (const e of shown) {
       const tr = el('tr');
       if (e.error) tr.className = 'ar-row-err';
+      tr.dataset.i = String(e.index);
       const th = el('th', 'ar-name');
       th.scope = 'row';
+      th.tabIndex = -1;
       const trimmed = e.name.replace(/\/$/, '');
       const cut = trimmed.lastIndexOf('/');
       const depth = trimmed ? trimmed.split('/').length - 1 : 0;
@@ -253,7 +255,48 @@
     renderCrumbs();
     renderInfo();
     renderRows();
+    renderOutline();
     els.arCloseBtn.disabled = !stack.length;
+  }
+
+  // ----- outline: folder tree of the open archive, with archives opened inside it (Browse) nested -----
+  const outline = typeof Outline !== 'undefined' && typeof OutlineModel !== 'undefined'
+    ? Outline.create({ host: els.arListBox, id: 'arOutline', title: 'Outline', label: 'Archive contents', onChoose: (n) => { if (n.target) goToEntry(n.target.level, n.target.index); } })
+    : null;
+  function renderOutline() {
+    if (!outline) return;
+    if (!stack.length) { outline.clear(); return; }
+    let nested = null;
+    for (let k = stack.length - 1; k >= 0; k--) {
+      const s = stack[k];
+      const m = new Map();
+      if (nested && stack[k + 1] && typeof stack[k + 1].from === 'number') m.set(stack[k + 1].from, nested);
+      nested = OutlineModel.fromArchive(s.arc.entries, { level: k, size, nested: m });
+    }
+    outline.setNodes(nested || []);
+  }
+  // Show entry `index` of the archive at stack level `level` (going back up to it when needed).
+  function goToEntry(level, index) {
+    if (level >= stack.length || !stack[level].arc.entries[index]) return;
+    if (level < stack.length - 1) {
+      stack = stack.slice(0, level + 1);
+      els.arFilter.value = '';
+      render();
+    }
+    const s = cur();
+    const e = s.arc.entries[index];
+    const rowOf = () => els.arRows.querySelector('tr[data-i="' + index + '"]');
+    if (!rowOf()) { els.arFilter.value = ''; renderRows(); }
+    if (!rowOf()) { els.arFilter.value = e.name; renderRows(); }
+    const tr = rowOf();
+    if (!tr) return;
+    els.arRows.querySelectorAll('tr.ar-row-cur').forEach((x) => { x.classList.remove('ar-row-cur'); x.removeAttribute('aria-current'); });
+    tr.classList.add('ar-row-cur');
+    tr.setAttribute('aria-current', 'true');
+    const th = tr.querySelector('th');
+    th.focus({ preventScroll: true });
+    th.scrollIntoView({ block: 'nearest' });
+    status('Entry ' + e.name + (stack.length > 1 ? ' in ' + s.name : ''));
   }
 
   function entryBytes(i) {
@@ -304,7 +347,7 @@
       if (window.DropRoute && typeof window.DropRoute.open === 'function') window.DropRoute.open(r.data, nm);
       else if (p && p.hexeditor) p.hexeditor.load(r.data, nm);
     } else if (b.dataset.act === 'browse') {
-      if (openBytes(r.data, nm, true)) {
+      if (openBytes(r.data, nm, true, i)) {
         status('Opened ' + nm + ' inside ' + stack[stack.length - 2].name);
         els.arFilter.focus();
       }

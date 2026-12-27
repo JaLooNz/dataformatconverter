@@ -1713,7 +1713,7 @@
           }
         }
       }
-      apduView.show(fields, fields.map((f) => rootBytes(f, inputHex)), { separateRoots: isTrace || fields.length > 1, showUnsetBits: $('apduAllBits').checked });
+      apduView.show(fields, fields.map((f) => rootBytes(f, inputHex)), { separateRoots: isTrace || fields.length > 1, showUnsetBits: $('apduAllBits').checked, trace: isTrace });
       status('Decoded');
     } catch (e) {
       apduView.error(e.message);
@@ -1730,6 +1730,7 @@
 
   // ---------- Decoded tree + hex pane (APDU and TLV tabs) ----------
   const hasViews = typeof FieldTree !== 'undefined' && typeof HexView !== 'undefined' && typeof FieldOffsets !== 'undefined';
+  const hasOutline = typeof Outline !== 'undefined' && typeof OutlineModel !== 'undefined';
 
   // Bytes of one top-level decoded field, annotating the tree with byte offsets.
   function rootBytes(f, fallbackHex) {
@@ -1762,6 +1763,12 @@
     let cur = -1; // index into roots shown in the hex pane
     let sep = false;
     let selLine = '';
+
+    // Outline panel beside the tree, and the tree's context menu (lib/outline.js).
+    const outline = hasOutline && ids.outline ? Outline.forFieldTree({
+      host: view, id: ids.outline.id, label: ids.outline.label, treeContainer: treeEl,
+      getTree: () => tree, status, pathText: (p) => describePath(p),
+    }) : null;
 
     function setLine(t) { line.textContent = t; }
     function ensureHex() {
@@ -1870,6 +1877,9 @@
         });
         view.hidden = false;
         applyToggle();
+        if (outline) {
+          try { outline.setNodes(ids.outline.model(fields, so)); } catch (e) { outline.clear(); }
+        }
         // the first root with bytes (a notice such as "Masked data" has none)
         const first = roots.findIndex((r) => r.bytes.length);
         showRoot(first < 0 ? 0 : first);
@@ -1884,6 +1894,7 @@
       clear() {
         if (tree) tree.destroy();
         tree = null;
+        if (outline) outline.clear();
         roots = [];
         cur = -1;
         treeEl.textContent = '';
@@ -1897,6 +1908,7 @@
   const apduView = createDecodeView({
     view: 'apduView', tree: 'apduOut', pane: 'apduHexPane', hex: 'apduHex', caption: 'apduHexCap',
     status: 'apduHexStatus', toggle: 'apduShowBytes', label: 'APDU bytes',
+    outline: { id: 'apduOutline', label: 'Decoded data outline', model: (fields, so) => (so.trace ? OutlineModel.fromTrace(fields) : OutlineModel.fromFields(fields)) },
   });
   const apduLog = hasTraceLog ? createLogUi({ fieldset: 'apduLogChannels', groups: 'apduLogGroups', summary: 'apduLogSummary' }, 'apdu', () => runApdu())
     : { use() { throw new Error('Log support failed to load'); }, summary() {}, hide() {} };
@@ -1969,6 +1981,7 @@
   const tlvView = createDecodeView({
     view: 'tlvView', tree: 'tlvTree', pane: 'tlvHexPane', hex: 'tlvHex', caption: 'tlvHexCap',
     status: 'tlvHexStatus', toggle: 'tlvShowBytes', label: 'TLV bytes',
+    outline: { id: 'tlvOutline', label: 'TLV outline', model: (fields) => OutlineModel.fromFields(fields, { tagged: true }) },
   });
 
   const tlvLog = hasTraceLog ? createLogUi({ fieldset: 'tlvLogChannels', groups: 'tlvLogGroups', summary: 'tlvLogSummary' }, 'tlv', () => runTlv())
@@ -2116,22 +2129,92 @@
     w.textContent = 'Warning: ' + parts.join(' ');
     w.hidden = false;
   }
-  function jsonAction(fn, label) {
+  // JSON or XML, from the content (XML starts with "<" and a name, "?" or "!").
+  const hasXml = typeof XmlText !== 'undefined';
+  function docKind(src) { return hasXml && XmlText.looksLikeXml(src) ? 'xml' : 'json'; }
+  function xmlWarnings(doc) {
+    const w = $('jsonWarn');
+    w.textContent = doc && doc.warnings && doc.warnings.length ? 'Warning: ' + doc.warnings.join(' ') : '';
+    w.hidden = !w.textContent;
+  }
+  // act: 'format' | 'minify' | 'validate'
+  function docAction(act) {
     const src = $('jsonText').value;
+    const kind = docKind(src);
+    const name = kind === 'xml' ? 'XML' : 'JSON';
     try {
-      $('jsonText').value = fn(src);
+      let out = src;
+      let doc = null;
+      if (kind === 'xml') {
+        if (act === 'format') out = XmlText.format(src, indentValue());
+        else if (act === 'minify') out = XmlText.minify(src);
+        doc = XmlText.parse(src);
+      } else if (act === 'format') out = Codec.formatJson(src, indentValue());
+      else if (act === 'minify') out = Codec.minifyJson(src);
+      else JSON.parse(src);
+      $('jsonText').value = out;
       fieldError('jsonError', 'jsonText', '');
-      status(label);
-      jsonWarnings(src);
+      status(act === 'format' ? 'Formatted ' + name : act === 'minify' ? 'Minified ' + name : 'Valid ' + name);
+      if (kind === 'xml') xmlWarnings(doc); else jsonWarnings(src);
     } catch (e) {
       $('jsonWarn').hidden = true;
-      fieldError('jsonError', 'jsonText', 'Invalid JSON: ' + e.message);
-      status('Invalid JSON: ' + e.message, true);
+      fieldError('jsonError', 'jsonText', 'Invalid ' + name + ': ' + e.message);
+      status('Invalid ' + name + ': ' + e.message, true);
+    }
+    buildDocTree();
+  }
+  $('jsonFormat').addEventListener('click', () => docAction('format'));
+  $('jsonMinify').addEventListener('click', () => docAction('minify'));
+  $('jsonValidate').addEventListener('click', () => docAction('validate'));
+
+  // Tree of the JSON / XML text (an outline panel beside the text area): choosing an item selects its
+  // range in the text area and scrolls it into view.
+  const DOC_TREE_AUTO_MAX = 4 * 1024 * 1024; // larger texts get their tree on Format / Minify / Validate
+  const docOutline = hasOutline ? Outline.create({
+    host: $('jsonText'), id: 'jsonOutline', title: 'Tree', label: 'Document tree',
+    onChoose: (node) => { if (node.target && typeof node.target.start === 'number') selectTextRange($('jsonText'), node.target.start, node.target.end); },
+  }) : null;
+  function buildDocTree() {
+    if (!docOutline) return;
+    const src = $('jsonText').value;
+    $('jsonKind').textContent = src.trim() ? 'Detected: ' + (docKind(src) === 'xml' ? 'XML' : 'JSON') : '';
+    if (!src.trim()) { docOutline.clear(); return; }
+    const kind = docKind(src);
+    try {
+      const r = kind === 'xml' ? OutlineModel.fromXml(XmlText.parse(src)) : OutlineModel.fromJson(src, Codec);
+      docOutline.setNodes(r.nodes, { note: (r.truncated ? 'Only the first ' + r.count.toLocaleString('en-US') + ' nodes are shown. ' : '') });
+    } catch (e) {
+      docOutline.setMessage('Not valid ' + (kind === 'xml' ? 'XML' : 'JSON') + ': ' + e.message, true);
     }
   }
-  $('jsonFormat').addEventListener('click', () => jsonAction((s) => Codec.formatJson(s, indentValue()), 'Formatted'));
-  $('jsonMinify').addEventListener('click', () => jsonAction(Codec.minifyJson, 'Minified'));
-  $('jsonValidate').addEventListener('click', () => jsonAction((s) => { JSON.parse(s); return s; }, 'Valid JSON'));
+  let docTreeTimer = 0;
+  $('jsonText').addEventListener('input', () => {
+    clearTimeout(docTreeTimer);
+    if ($('jsonText').value.length > DOC_TREE_AUTO_MAX) return;
+    docTreeTimer = setTimeout(buildDocTree, 300);
+  });
+  // Select [start, end) in a text area and scroll it there (measured with a hidden copy of the text
+  // before the range, laid out like the text area, since wrapped lines have no fixed height).
+  function selectTextRange(ta, start, end) {
+    const len = ta.value.length;
+    const a = Math.max(0, Math.min(start, len));
+    const b = Math.max(a, Math.min(end < 0 ? a : end, len));
+    ta.focus({ preventScroll: true });
+    ta.setSelectionRange(a, b);
+    const cs = getComputedStyle(ta);
+    const m = document.createElement('div');
+    m.setAttribute('aria-hidden', 'true');
+    m.className = 'ta-measure';
+    for (const p of ['fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing', 'tabSize', 'wordSpacing']) m.style[p] = cs[p];
+    m.style.width = Math.max(10, ta.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)) + 'px';
+    m.textContent = ta.value.slice(0, a) + '.';
+    document.body.appendChild(m);
+    const y = m.scrollHeight;
+    m.remove();
+    ta.scrollTop = Math.max(0, y - ta.clientHeight / 3);
+    const r = ta.getBoundingClientRect();
+    if (r.top < 0 || r.top > window.innerHeight - 40) ta.scrollIntoView({ block: 'nearest' });
+  }
 
   // For byte-oriented tools (TLV), pick the most likely of hex / Base64 / binary.
   function bestByteFormat(input) {
@@ -2222,11 +2305,12 @@
       },
     },
     structure: { load(u8, name) { loadFileBytes(u8, name); showTab('structure', { hash: 'push' }); } },
+    // JSON or XML text (detected from the content)
     json: {
       load(text) {
         showTab('json', { hash: 'push' });
         $('jsonText').value = text;
-        jsonAction((s) => { JSON.parse(s); return s; }, 'Valid JSON');
+        docAction('validate');
       },
     },
     // mode: an APDU decoder id ('auto', 'trace', 'module:id', ...)

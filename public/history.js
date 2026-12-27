@@ -39,7 +39,7 @@
 
   const TAB_TITLES = {
     convert: 'Convert', hexeditor: 'Hex editor', compare: 'Compare', apdu: 'APDU / Card', tlv: 'TLV',
-    structure: 'Structure', asn1: 'ASN.1', json: 'JSON',
+    structure: 'Structure', asn1: 'ASN.1', json: 'JSON / XML',
   };
 
   // ---------- base64 (no btoa / Buffer dependency) ----------
@@ -436,7 +436,7 @@
       },
       json() {
         if (hasError('jsonError')) return;
-        record({ tab: 'json', kind: 'text', data: val('jsonText'), label: 'JSON' });
+        record({ tab: 'json', kind: 'text', data: val('jsonText'), label: /^\s*</.test(val('jsonText')) ? 'XML' : 'JSON' });
       },
       structure() {
         const name = (win.AppBuffer && win.AppBuffer.name && win.AppBuffer.name()) || '';

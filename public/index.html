@@ -34,7 +34,7 @@
       <button class="tab" data-tab="structure" role="tab" id="tabbtn-structure" aria-controls="tab-structure" aria-selected="false" tabindex="-1">Structure</button>
       <button class="tab" data-tab="archive" role="tab" id="tabbtn-archive" aria-controls="tab-archive" aria-selected="false" tabindex="-1">Archive</button>
       <button class="tab" data-tab="asn1" role="tab" id="tabbtn-asn1" aria-controls="tab-asn1" aria-selected="false" tabindex="-1">ASN.1</button>
-      <button class="tab" data-tab="json" role="tab" id="tabbtn-json" aria-controls="tab-json" aria-selected="false" tabindex="-1">JSON</button>
+      <button class="tab" data-tab="json" role="tab" id="tabbtn-json" aria-controls="tab-json" aria-selected="false" tabindex="-1">JSON / XML</button>
       <button class="tab" data-tab="download" role="tab" id="tabbtn-download" aria-controls="tab-download" aria-selected="false" tabindex="-1">Download</button>
     </nav>
   </header>
@@ -585,9 +585,9 @@
       </div>
     </section>
 
-    <!-- JSON -->
+    <!-- JSON / XML (format, minify, validate and a tree of the text; the kind is detected from the content) -->
     <section id="tab-json" class="panel" role="tabpanel" aria-labelledby="tabbtn-json" tabindex="0">
-      <h2 class="visually-hidden">JSON</h2>
+      <h2 class="visually-hidden">JSON / XML</h2>
       <div class="row">
         <label>Indent
           <select id="jsonIndent">
@@ -599,11 +599,13 @@
         <button id="jsonFormat" class="primary">Format</button>
         <button id="jsonMinify">Minify</button>
         <button id="jsonValidate">Validate</button>
-        <button class="copy" data-copy="jsonText" aria-label="Copy JSON text">Copy</button>
+        <button class="copy" data-copy="jsonText" aria-label="Copy JSON or XML text">Copy</button>
+        <span id="jsonKind" class="muted json-kind" aria-live="polite"></span>
       </div>
-      <textarea id="jsonText" class="tall" aria-label="JSON text" aria-describedby="jsonError" spellcheck="false" placeholder='{"paste":"JSON here"}'></textarea>
+      <textarea id="jsonText" class="tall" aria-label="JSON or XML text" aria-describedby="jsonError" spellcheck="false" placeholder='{"paste":"JSON here"} or &lt;xml&gt;here&lt;/xml&gt;'></textarea>
       <p id="jsonError" class="field-error" role="alert"></p>
       <p id="jsonWarn" class="muted json-warn" hidden></p>
+      <p class="muted">Formats, minifies and validates JSON or XML (detected from the content) and shows its tree: choose an item to select it in the text. JSON numbers keep their exact digits and duplicate keys are flagged. XML is checked for well-formedness; only the five predefined entities and character references are expanded, and a DOCTYPE is kept as text without being processed. Everything runs locally in the browser.</p>
     </section>
 
     <!-- Structure (Kaitai Struct formats) -->
@@ -885,6 +887,9 @@ curl -X POST http://localhost:8080/api/download \
   <script src="lib/dec-core.js"></script>
   <script src="lib/field-offsets.js"></script>
   <script src="lib/fieldtree.js"></script>
+  <script src="lib/outline.js"></script>
+  <script src="lib/outline-model.js"></script>
+  <script src="lib/xml.js"></script>
   <script src="lib/hexview.js"></script>
   <script src="lib/inspect.js"></script>
   <script src="lib/masked.js"></script>

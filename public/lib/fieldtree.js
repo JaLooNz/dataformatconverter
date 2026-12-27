@@ -18,6 +18,9 @@
  *   t.byId(id) -> field|null            // field with Field.id === id
  *   t.follow(field) -> target|null      // follows field.link (as the link button / Enter do)
  *   t.back() -> field|null              // returns to where the last followed link started (Alt+Left)
+ *   t.fieldOf(element) -> field|null    // field of the tree item containing element (e.g. a context menu target)
+ *   t.setExpanded(field, on)            // expands / collapses a field that has children or bits
+ *   t.collapseSiblings(field) -> n      // collapses the field's expanded siblings; returns how many
  *
  * Links (Field.id / Field.link = { to: id, label }, docs/DECODER-CONTRACT.md): a field with a link gets a
  * small button in its row (text = label, accessible name "Go to <label>"). Clicking it, or Enter on the
@@ -351,6 +354,24 @@
       back,
       pathOf,
       rootOf,
+      fieldOf(e) {
+        const li = itemOf(e);
+        return li && tree.contains(li) ? li._field || null : null;
+      },
+      setExpanded(f, on) {
+        const li = nodes.get(f);
+        if (li) setExpanded(li, !!on);
+      },
+      collapseSiblings(f) {
+        const p = parents.get(f);
+        const sibs = p ? (p.children || []) : list;
+        let n = 0;
+        for (const s of sibs) {
+          const li = s && s !== f ? nodes.get(s) : null;
+          if (li && li._body && isExpanded(li)) { setExpanded(li, false); n++; }
+        }
+        return n;
+      },
       element: tree,
       destroy() {
         tree.removeEventListener('click', onClick);

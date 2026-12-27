@@ -138,6 +138,26 @@ test('rules run in order: JSON beats trace, trace beats TLV', () => {
   assert.strictEqual(route(enc('[\n"> 00A40400",\n"< 9000"\n]')).tab, 'json');
 });
 
+test('XML opens in the JSON / XML tab; traces starting with "<" do not', () => {
+  const XmlText = require(path.join(__dirname, '..', 'public', 'lib', 'xml.js'));
+  const x = { xml: XmlText };
+  const r = route(enc('<?xml version="1.0"?>\n<root><a b="1"/></root>\n'), x);
+  assert.strictEqual(r.tab, 'json');
+  assert.match(r.reason, /well-formed XML/);
+  assert.strictEqual(route(enc('<root/>'), x).tab, 'json');
+  // a trace's response lines start with "<" too
+  assert.strictEqual(route(enc('> 00A4040000\n< 9000\n'), x).tab, 'apdu');
+  // not well-formed: only a *.xml name routes it (so the error is shown there)
+  assert.notStrictEqual(route(enc('<a><b></a>'), x).tab, 'json');
+  const bad = route(enc('<a><b></a>'), Object.assign({ name: 'broken.xml' }, x));
+  assert.strictEqual(bad.tab, 'json');
+  assert.match(bad.reason, /XML file \(not well-formed: /);
+  assert.notStrictEqual(route(enc('<!DOCTYPE html><html><body><p>x</body></html>'), x).tab, 'json', 'HTML is not XML');
+  // without the XML parser: an XML declaration or the file name decides
+  assert.strictEqual(route(enc('<?xml version="1.0"?><a/>')).tab, 'json');
+  assert.strictEqual(route(enc('<a/>'), { name: 'data.xml' }).tab, 'json');
+});
+
 test('works without optional dependencies (no Codec, no Structure)', () => {
   assert.strictEqual(Drop.route(enc('{"a":1}'), {}).tab, 'json');
   assert.strictEqual(Drop.route(PNG, {}).tab, 'hexeditor');

@@ -57,11 +57,12 @@ Binding to `127.0.0.1` keeps the app private to your machine. Use `-p 8080:8080`
 | **Structure** | Recognises file formats by their magic bytes and parses them with [Kaitai Struct](https://kaitai.io/) (76 formats: images, archives, executables, file systems, captures, fonts and more). |
 | **Archive** | Opens ZIP (including ZIP64), 7z, TAR, TAR.GZ / TGZ and gzip: lists the entries, checks CRCs, extracts single files or everything, and browses archives nested inside archives. Creates ZIP, TAR, TAR.GZ, gzip and 7z from your files. |
 | **ASN.1** | Certificates, keys, CSRs and CRLs in PEM, DER or BER, with a summary, fingerprints and DER warnings. |
-| **JSON** | Format, minify and validate, keeping big numbers and duplicate keys exactly as written. |
+| **JSON / XML** | Format, minify and validate JSON or XML (detected from the content), with a tree view that jumps to the text. JSON keeps big numbers and duplicate keys exactly as written; XML entities from a DOCTYPE are never expanded. |
 | **Download** | Saves the bytes as a file (attachment) or opens them in a new tab (inline). Built in the browser by default; a server mode is also available. |
 
 Across the app:
 
+- **Outline and links:** the APDU / Card, TLV, JSON / XML, Archive, Structure and ASN.1 tabs have an outline panel (a drawer on phones) to jump around the decoded data; an APDU trace is grouped by phase (PPSE, SELECT, GPO, records by SFI, GENERATE AC, …) with warning badges. Decoded fields link to each other: AFL records to the READ RECORD that read them, PPSE / PSE entries to the SELECT of that AID, and back (Alt+Left). Right-click, long-press or Shift+F10 on a field for Copy value, Copy path and more.
 - **Byte highlighting:** click a decoded field to highlight its bytes in the hex pane, or hover a byte to see its field.
 - **Drop or paste a file anywhere:** the app reads it locally and opens it in the best-fitting tab.
 - **History (off by default):** remembers your last 20 inputs in this browser only. EMV crypto and Download are never recorded.
@@ -367,6 +368,8 @@ public/lib/rsa.js          RSA keys, encryption and signatures
 public/lib/ecc.js          Elliptic curves: ECDSA, EC-SDSA, SM2, ECDH, point formats (Crypto tab: public/crypto.js)
 public/lib/capk-store.js   EMV CA public key list (local storage, import formats); public/capk-ui.js is its dialog
 public/lib/emv-oda.js      Offline data authentication: certificate recovery, SDA / DDA / CDA / XDA checks
+public/lib/outline.js      Outline panel and context menu; public/lib/outline-model.js builds outlines (trace phases, JSON, XML, archives)
+public/lib/xml.js          XML parser, formatter and validator (no entity expansion)
 public/lib/archive.js      ZIP, TAR and gzip read / write (Archive tab: public/archive.js)
 public/lib/sevenzip.js     7z reader and writer (LZMA / LZMA2 codec, BCJ / BCJ2 / Delta filters)
 public/history.js          Optional recent inputs history (localStorage, off by default)

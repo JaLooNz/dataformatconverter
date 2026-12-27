@@ -67,6 +67,11 @@
   let timer = null;
   let pending = null; // { seq, resolve, reject }
   let tree = null;
+  // Outline panel beside the tree, with the tree's context menu (lib/outline.js)
+  const outline = typeof Outline !== 'undefined' && typeof OutlineModel !== 'undefined' ? Outline.forFieldTree({
+    host: els.view, id: 'stOutline', label: 'File structure outline', treeContainer: els.tree, getTree: () => tree,
+    status: (m, e) => { const p = window.AppPanels; if (p && typeof p.status === 'function') p.status(m, e); },
+  }) : null;
   let hv = null;
   let fields = [];
   let selLine = '';
@@ -202,6 +207,7 @@
   function clearTree() {
     if (tree) tree.destroy();
     tree = null;
+    if (outline) outline.clear();
     fields = [];
     els.tree.textContent = '';
     setLine('');
@@ -282,6 +288,7 @@
     els.cap.textContent = plural(bytes.length, 'byte');
     selLine = 'Hover a byte to see its field; click a field or a byte to select it.';
     tree = FieldTree.render(els.tree, fields, { openDepth: 2, label: 'File structure', onSelect: onTreeSelect, onHover: onTreeHover });
+    if (outline) outline.setNodes(OutlineModel.fromFields(fields, { depth: 4 }));
     setLine(selLine);
   }
 
